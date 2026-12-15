@@ -3,6 +3,8 @@
   "testUrl": "https://preview.example.com",
   "sitemapPath": "/sitemap.xml",
   "maxUrls": 25,
+  "selection": "sectionRotation",
+  "paths": ["/de/cart"],
   "exclude": [
     "**/admin/**",
     "**/user/**"

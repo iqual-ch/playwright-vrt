@@ -2,12 +2,17 @@
 
 import * as fs from 'fs';
 import { createHash } from 'crypto';
+import { isSelectionStrategy, SELECTION_STRATEGIES, type SelectionStrategy } from './select.js';
 
 export interface VRTConfig {
   referenceUrl: string;
   testUrl: string;
   sitemapPath?: string;
   maxUrls?: number;
+  /** How maxUrls URLs are picked from the filtered sitemap. */
+  selection?: SelectionStrategy;
+  /** Paths always tested (ignoring include/exclude); they count against maxUrls. */
+  paths?: string[];
   exclude?: string[];
   include?: string[];
   crawlOptions?: {
@@ -151,6 +156,7 @@ export const DEFAULT_HIDE: string[] = [
 export const DEFAULT_CONFIG: Partial<VRTConfig> = {
   sitemapPath: '/sitemap.xml',
   maxUrls: 25,
+  selection: 'sectionRotation',
   exclude: [],
   include: ['*'],
   crawlOptions: {
@@ -304,6 +310,24 @@ export function validateConfig(config: VRTConfig): void {
     }
     if (threshold !== undefined && (threshold < 0 || threshold > 1)) {
       throw new Error('threshold.threshold must be between 0 and 1');
+    }
+  }
+
+  if (config.selection !== undefined && !isSelectionStrategy(config.selection)) {
+    throw new Error(`selection must be one of: ${SELECTION_STRATEGIES.join(', ')}`);
+  }
+
+  if (config.paths !== undefined) {
+    const referenceOrigin = new URL(config.referenceUrl).origin;
+    if (!Array.isArray(config.paths) || config.paths.some(p => {
+      if (typeof p !== 'string' || !p.startsWith('/')) return true;
+      try {
+        return new URL(p, config.referenceUrl).origin !== referenceOrigin;
+      } catch {
+        return true;
+      }
+    })) {
+      throw new Error('paths must be a list of paths on the reference host starting with "/"');
     }
   }
 
