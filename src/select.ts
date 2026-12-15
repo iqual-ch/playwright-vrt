@@ -81,10 +81,14 @@ export function selectWithPinned(
   strategy: SelectionStrategy = 'sectionRotation',
   languages: Iterable<string> = DEFAULT_LANGUAGES,
 ): Selection {
-  const pins = Array.from(new Set(pinned));
+  const pinnedKeys = new Set<string>();
+  const pins = pinned.filter(url => {
+    const key = urlKey(url);
+    if (pinnedKeys.has(key)) return false;
+    pinnedKeys.add(key);
+    return true;
+  });
   if (pins.length === 0) return selectURLs(urls, maxUrls, strategy, languages);
-
-  const pinnedKeys = new Set(pins.map(urlKey));
   const rest = urls.filter(url => !pinnedKeys.has(urlKey(url)));
   const selection = selectURLs(rest, maxUrls - pins.length, strategy, languages);
   return {
