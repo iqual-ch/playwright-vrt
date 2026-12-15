@@ -318,8 +318,16 @@ export function validateConfig(config: VRTConfig): void {
   }
 
   if (config.paths !== undefined) {
-    if (!Array.isArray(config.paths) || config.paths.some(p => typeof p !== 'string' || !p.startsWith('/'))) {
-      throw new Error('paths must be a list of paths starting with "/"');
+    const referenceOrigin = new URL(config.referenceUrl).origin;
+    if (!Array.isArray(config.paths) || config.paths.some(p => {
+      if (typeof p !== 'string' || !p.startsWith('/')) return true;
+      try {
+        return new URL(p, config.referenceUrl).origin !== referenceOrigin;
+      } catch {
+        return true;
+      }
+    })) {
+      throw new Error('paths must be a list of paths on the reference host starting with "/"');
     }
   }
 
