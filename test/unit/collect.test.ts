@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { collectURLs } from '../../src/collect.js';
+import { mergeConfig } from '../../src/config.js';
+
+/** A local host that serves only /sitemap.xml with the given paths. */
+async function sitemapHost(paths: string[]): Promise<{ origin: string; close: () => Promise<void> }> {
+  let origin = '';
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/sitemap.xml') {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.end([
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...paths.map(p => `<url><loc>${origin}${p}</loc></url>`),
+      '</urlset>',
+    ].join('\n'));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { origin, close: () => new Promise(resolve => server.close(() => resolve())) };
+}
+
+test('collectURLs: extra paths ignore include/exclude, come first and count once', async (t) => {
+  const host = await sitemapHost(['/de/news', '/de/news/a', '/de/private/x', '/fr/news', '/de/news', '/de/jobs/b']);
+  t.after(() => host.close());
+  const result = await collectURLs(mergeConfig({
+    referenceUrl: host.origin,
+    testUrl: 'https://test.example.com',
+    maxUrls: 5,
+    include: ['/de/**'],
+    exclude: ['**/private/**'],
+    extraPaths: ['/de/private/cart', '/fr/contact', '/de/news'],
+  }));
+
+  const url = (p: string) => `${host.origin}${p}`;
+  // The sitemap URLs after include/exclude and without the duplicate follow the extra paths in sitemap order.
+  assert.deepEqual(result.urls, ['/de/private/cart', '/fr/contact', '/de/news', '/de/news/a', '/de/jobs/b'].map(url));
+  assert.equal(result.source, 'sitemap');
+  assert.equal(result.total, 6, 'source URLs before include/exclude and before duplicates are removed');
+  assert.equal(result.filtered, 5, '/de/news is an extra path and a sitemap URL, so it counts once');
+  assert.deepEqual(result.sections[0], { section: '(extra paths)', total: 3, picked: 3 });
+});
