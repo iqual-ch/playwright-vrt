@@ -459,6 +459,149 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
   ws.passed();
 });
 
+test('M: "paths" tests exactly the listed paths, never reads the sitemap, and a missing one fails, also on the cached run', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  // maxUrls 2 would cut the list; "/de/products/p3/" is the first entry with a trailing slash.
+  const paths = ['/de/products/p3', '/fr', '/de/missing', '/de/products/p3/'];
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 2, paths });
+  const ws = keepOnFailure(t, cwd);
+  const url = (p) => `${reference.origin}${p}`;
+  const urlsPath = path.join(cwd, 'playwright-snapshots', 'urls.json');
+  const listed = ['/de/products/p3', '/fr', '/de/missing'];
+
+  const first = await runCli(cwd);
+  assert.equal(first.code, 1, describeRun('first run', first, cwd));
+  assert.deepEqual(readJson(urlsPath), listed.map(url), describeRun('first run', first, cwd));
+
+  const selection = readJson(path.join(cwd, 'playwright-snapshots', 'selection.json'));
+  assert.deepEqual(selection, { strategy: 'none', source: 'paths', total: 4, filtered: 3, sections: [{ section: '(paths)', total: 3, picked: 3 }] });
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.deepEqual(summary.selection, selection);
+  const outcome = (p) => summary.outcomes.find((o) => o.url === url(p));
+  assert.equal(summary.passed, 2, describeRun('first run', first, cwd));
+  assert.equal(outcome('/de/products/p3')?.status, 'passed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome('/fr')?.status, 'passed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome('/de/missing')?.status, 'failed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome('/de/missing').noBaseline, 'listed path not found on the reference host (HTTP 404)');
+
+  const plan = readJson(path.join(cwd, 'playwright-snapshots', 'plan.json'));
+  assert.ok(plan.entries.every((e) => e.listedPath === true && !('extraPath' in e)), JSON.stringify(plan.entries));
+
+  const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  const lines = summaryMd.split('\n');
+  for (const line of [
+    '<summary>3 paths from "paths" in the config tested (1 duplicate removed).</summary>',
+    '| `(paths)` | 3 | 3 |',
+    `- ${url('/de/missing')} [desktop]: listed path not found on the reference host (HTTP 404)`,
+  ]) {
+    assert.ok(lines.includes(line), `summary.md has the line ${JSON.stringify(line)}:\n${summaryMd}`);
+  }
+  assert.equal(lines.filter((l) => l.startsWith('| `')).length, 1, `one section row:\n${summaryMd}`);
+
+  const stdoutLines = first.stdout.split('\n');
+  for (const line of [
+    '   Source: 4 paths from "paths" in the config (sitemap not read)',
+    '✓ 3 paths from the config (1 duplicate removed), testing 3',
+    '  Source: paths',
+  ]) {
+    assert.ok(stdoutLines.includes(line), `stdout has the line ${JSON.stringify(line)}\n${describeRun('first run', first, cwd)}`);
+  }
+  assert.match(first.stdout, /Pre-flight notes for 1 URL\(s\) \(still tested; remove them from "paths" in the config if these are expected\)/, describeRun('first run', first, cwd));
+  assert.doesNotMatch(first.stdout, /Selection:|sitemap URLs|include\/exclude|"exclude"/, describeRun('first run', first, cwd));
+  assert.ok(
+    first.stderr.split('\n').includes('⚠️ "paths" lists the URLs to test; these keys are ignored: maxUrls'),
+    describeRun('first run', first, cwd),
+  );
+
+  // The reference host only served the listed paths: no sitemap, no homepage for a crawler.
+  const requested = new Set(reference.requests.map((r) => r.path));
+  assert.deepEqual([...requested].filter((p) => ![...listed, '/favicon.ico'].includes(p)), [], `reference requests: ${JSON.stringify([...requested])}`);
+  for (const p of listed) assert.ok(requested.has(p), `the reference host served ${p}`);
+
+  // Cached run: nothing is requested from the reference host, and the missing path stays failed.
+  const referenceRequests = reference.requests.length;
+  const second = await runCli(cwd);
+  assert.equal(second.code, 1, describeRun('second run', second, cwd));
+  assert.match(second.stdout, /Using cached URLs from previous run/, describeRun('second run', second, cwd));
+  const summary2 = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary2.outcomes.find((o) => o.url === url('/de/missing'))?.noBaseline, 'listed path not found on the reference host (HTTP 404)');
+  assert.deepEqual(reference.requests.slice(referenceRequests).map((r) => r.path), [], 'the cached run must not contact the reference host');
+
+  // A changed list is a changed config: the URLs are regenerated.
+  const configPath = path.join(cwd, 'playwright-vrt.config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ ...readJson(configPath), paths: [...paths, '/de/jobs'] }, null, 2), 'utf-8');
+  const third = await runCli(cwd);
+  assert.equal(third.code, 1, describeRun('third run', third, cwd));
+  assert.match(third.stdout, /regenerating URLs/, describeRun('third run', third, cwd));
+  assert.deepEqual(readJson(urlsPath), [...listed, '/de/jobs'].map(url), describeRun('third run', third, cwd));
+  assert.ok(!reference.requests.some((r) => r.path === '/sitemap.xml'), 'the sitemap is never requested');
+
+  ws.passed();
+});
+
+test('N: "paths" together with "extraPaths" stops with a config error', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { paths: ['/fr'], extraPaths: ['/de/cart'] });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 2, describeRun('run', run, cwd));
+  assert.ok(
+    run.stderr.includes('paths and extraPaths cannot be combined: "paths" is the complete list of URLs to test; move the extra paths into "paths"'),
+    describeRun('run', run, cwd),
+  );
+  assert.deepEqual(reference.requests, []);
+  assert.deepEqual(site.requests, []);
+
+  ws.passed();
+});
+
+test('O: when no path in "paths" exists on the reference host the CLI exits 2 and names the list', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { paths: ['/de/missing'] });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 2, describeRun('run', run, cwd));
+  assert.ok(
+    run.stderr.includes(`Baseline could not be created for any URL on ${reference.origin}. No path in "paths" was found on the reference host (HTTP 404 or 410); check the list in the config.`),
+    describeRun('run', run, cwd),
+  );
+  assert.match(run.stdout, /\/de\/missing \[desktop\]: listed path not found on the reference host \(HTTP 404\)/, describeRun('run', run, cwd));
+  assert.ok(!fs.existsSync(path.join(cwd, 'playwright-report', 'summary.json')), 'no summary for an aborted run');
+
+  ws.passed();
+});
+
+test('P: with "paths" --max-urls changes neither the list nor the cache', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const paths = ['/fr', '/de/products/p3'];
+  const cwd = makeWorkspace(reference.origin, site.origin, { paths });
+  const ws = keepOnFailure(t, cwd);
+  const urlsPath = path.join(cwd, 'playwright-snapshots', 'urls.json');
+
+  const first = await runCli(cwd, { args: ['--max-urls', '1'] });
+  assert.equal(first.code, 0, describeRun('first run', first, cwd));
+  assert.deepEqual(readJson(urlsPath), paths.map((p) => `${reference.origin}${p}`), describeRun('first run', first, cwd));
+
+  // A value that is no valid maxUrls is not a config error either, and the cached URLs and baseline are kept.
+  const second = await runCli(cwd, { args: ['--max-urls', '-1'] });
+  assert.equal(second.code, 0, describeRun('second run', second, cwd));
+  assert.match(second.stdout, /Using cached URLs from previous run/, describeRun('second run', second, cwd));
+  assert.doesNotMatch(second.stdout, /regenerating URLs|Updating baseline/, describeRun('second run', second, cwd));
+  assert.deepEqual(readJson(urlsPath), paths.map((p) => `${reference.origin}${p}`));
+
+  ws.passed();
+});
+
 test('R: when the Playwright process of the test phase dies without results the CLI exits 2', { timeout: TEST_TIMEOUT }, async (t) => {
   // The test host differs, so stale results from the baseline phase would report a false pass.
   const reference = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS });
