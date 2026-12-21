@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
+  loadConfig,
   mergeConfig,
   validateConfig,
   unknownConfigKeys,
@@ -124,4 +127,79 @@ test('validateConfig warns once about unknown top-level keys and does not throw'
   assert.doesNotThrow(() => validateConfig(config));
   assert.equal(warn.mock.callCount(), 1);
   assert.equal(warn.mock.calls[0].arguments[0], '⚠️ Unknown config key(s) ignored: selectoin, extraPath');
+});
+
+test('validateConfig: paths must be a non-empty list of paths on the reference host', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const value of ['x', null]) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, paths: value as any })), {
+      message: 'paths must be a list of paths on the reference host starting with "/"',
+    });
+  }
+  assert.throws(() => validateConfig(mergeConfig({ ...base, paths: [] })), {
+    message: 'paths must not be empty: list the paths to test, or remove "paths" to test the sitemap',
+  });
+  for (const entry of ['de', 42, '//evil.example/x', 'https://other.example/x']) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, paths: ['/', entry as any] })), {
+      message: `paths: ${JSON.stringify(entry)} must be a path on the reference host starting with "/"`,
+    });
+  }
+  // A fragment is accepted as in extraPaths.
+  assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, paths: ['/', '/de?x=1', '/de/', '/a#b'] })));
+});
+
+test('validateConfig: paths and extraPaths together are a config error', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  // Also an empty extraPaths: the two keys are never combined.
+  for (const extraPaths of [['/de'], []]) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, paths: ['/'], extraPaths })), {
+      message: 'paths and extraPaths cannot be combined: "paths" is the complete list of URLs to test; move the extra paths into "paths"',
+    });
+  }
+});
+
+test('validateConfig: the extraPaths messages are unchanged', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: 'x' as any })), {
+    message: 'extraPaths must be a list of paths on the reference host starting with "/"',
+  });
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: ['de'] })), {
+    message: 'extraPaths: "de" must be a path on the reference host starting with "/"',
+  });
+  assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, extraPaths: [] })));
+  assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, extraPaths: ['/a#b'] })));
+});
+
+test('paths is a known config key', (t) => {
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  assert.deepEqual(unknownConfigKeys({ paths: ['/'] }), []);
+  validateConfig(mergeConfig({ testUrl: 'https://a.example', referenceUrl: 'https://b.example', paths: ['/'] }));
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test('loadConfig warns once about the keys that paths ignores', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrt-config-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'config.json');
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  const warn = t.mock.method(console, 'warn', () => undefined);
+
+  fs.writeFileSync(file, JSON.stringify({ ...base, paths: ['/'], include: ['*'], maxUrls: 5, selection: 'ordered', viewports: [] }));
+  await loadConfig(file);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(warn.mock.calls[0].arguments[0], '⚠️ "paths" lists the URLs to test; these keys are ignored: maxUrls, selection, include');
+
+  fs.writeFileSync(file, JSON.stringify({
+    ...base, paths: ['/'], crawlOptions: { maxDepth: 1 }, sitemapPath: '/vrt.xml', exclude: [], include: ['*'], selection: 'ordered', maxUrls: 5,
+  }));
+  await loadConfig(file);
+  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(warn.mock.calls[1].arguments[0], '⚠️ "paths" lists the URLs to test; these keys are ignored: maxUrls, selection, include, exclude, sitemapPath, crawlOptions');
+
+  // The defaults merged into the config are not the user's keys.
+  fs.writeFileSync(file, JSON.stringify({ ...base, paths: ['/'] }));
+  await loadConfig(file);
+  fs.writeFileSync(file, JSON.stringify({ ...base, maxUrls: 5, include: ['*'] }));
+  await loadConfig(file);
+  assert.equal(warn.mock.callCount(), 2);
 });

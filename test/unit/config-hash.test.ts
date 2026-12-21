@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeConfigHash } from '../../src/config.js';
+import { computeConfigHash, mergeConfig } from '../../src/config.js';
 
 test('computeConfigHash: nested key order does not affect the hash', () => {
   const a = { a: { b: 1, c: 2 } };
@@ -18,4 +18,10 @@ test('computeConfigHash: arrays are order-sensitive', () => {
   const a = { list: [1, 2, 3] };
   const b = { list: [3, 2, 1] };
   assert.notEqual(computeConfigHash(a), computeConfigHash(b));
+});
+
+test('computeConfigHash: a changed order or an added entry in paths changes the hash', () => {
+  const hash = (paths: string[]) => computeConfigHash(mergeConfig({ referenceUrl: 'https://a.example', testUrl: 'https://b.example', paths }));
+  assert.notEqual(hash(['/de', '/fr']), hash(['/fr', '/de']));
+  assert.notEqual(hash(['/de', '/fr']), hash(['/de', '/fr', '/it']));
 });

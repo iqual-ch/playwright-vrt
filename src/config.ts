@@ -13,6 +13,8 @@ export interface VRTConfig {
   selection?: SelectionStrategy;
   /** Paths always tested in addition to the sitemap (ignoring include/exclude); they count against maxUrls. */
   extraPaths?: string[];
+  /** Closed list of paths on the reference host; when set, exactly these are tested and the sitemap is not read. */
+  paths?: string[];
   exclude?: string[];
   include?: string[];
   crawlOptions?: {
@@ -66,6 +68,7 @@ const CONFIG_KEYS: Record<keyof VRTConfig, true> = {
   maxUrls: true,
   selection: true,
   extraPaths: true,
+  paths: true,
   exclude: true,
   include: true,
   crawlOptions: true,
@@ -272,10 +275,26 @@ function uniq(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
 
+/** Keys that "paths" switches off. */
+const PATHS_IGNORED_KEYS = ['maxUrls', 'selection', 'include', 'exclude', 'sitemapPath', 'crawlOptions'];
+
+/**
+ * Keys of the user's config that have no effect because "paths" is set.
+ * Read from the file before the defaults are merged, which set most of them.
+ */
+export function pathsIgnoredKeys(raw: Record<string, unknown>): string[] {
+  if (raw.paths === undefined) return [];
+  return PATHS_IGNORED_KEYS.filter(key => raw[key] !== undefined);
+}
+
 export async function loadConfig(configPath: string): Promise<VRTConfig> {
   try {
     const raw = fs.readFileSync(configPath, 'utf-8');
     const config = JSON.parse(raw);
+    const ignored = config && typeof config === 'object' ? pathsIgnoredKeys(config) : [];
+    if (ignored.length > 0) {
+      console.warn(`⚠️ "paths" lists the URLs to test; these keys are ignored: ${ignored.join(', ')}`);
+    }
     return mergeConfig(config);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
@@ -366,24 +385,39 @@ export function validateConfig(config: VRTConfig): void {
   }
 
   if (config.extraPaths !== undefined) {
-    if (!Array.isArray(config.extraPaths)) {
-      throw new Error('extraPaths must be a list of paths on the reference host starting with "/"');
+    validatePathList('extraPaths', config.extraPaths, config.referenceUrl);
+  }
+
+  if (config.paths !== undefined) {
+    validatePathList('paths', config.paths, config.referenceUrl);
+    if (config.paths.length === 0) {
+      throw new Error('paths must not be empty: list the paths to test, or remove "paths" to test the sitemap');
     }
-    const referenceOrigin = new URL(config.referenceUrl).origin;
-    const bad = config.extraPaths.findIndex(p => {
-      if (typeof p !== 'string' || !p.startsWith('/')) return true;
-      try {
-        return new URL(p, config.referenceUrl).origin !== referenceOrigin;
-      } catch {
-        return true;
-      }
-    });
-    if (bad !== -1) {
-      throw new Error(`extraPaths: ${JSON.stringify(config.extraPaths[bad])} must be a path on the reference host starting with "/"`);
+    if (config.extraPaths !== undefined) {
+      throw new Error('paths and extraPaths cannot be combined: "paths" is the complete list of URLs to test; move the extra paths into "paths"');
     }
   }
 
   if (config.workers !== undefined && (!Number.isInteger(config.workers) || config.workers < 1)) {
     throw new Error('workers must be a positive integer');
+  }
+}
+
+/** A list of paths that must resolve to the reference origin. */
+function validatePathList(key: 'extraPaths' | 'paths', list: unknown, referenceUrl: string): void {
+  if (!Array.isArray(list)) {
+    throw new Error(`${key} must be a list of paths on the reference host starting with "/"`);
+  }
+  const referenceOrigin = new URL(referenceUrl).origin;
+  const bad = list.findIndex(p => {
+    if (typeof p !== 'string' || !p.startsWith('/')) return true;
+    try {
+      return new URL(p, referenceUrl).origin !== referenceOrigin;
+    } catch {
+      return true;
+    }
+  });
+  if (bad !== -1) {
+    throw new Error(`${key}: ${JSON.stringify(list[bad])} must be a path on the reference host starting with "/"`);
   }
 }
