@@ -10,7 +10,7 @@ export const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)
 
 /**
  * @param {object} options
- * @param {Record<string, string>} options.pages     path -> fixture file name
+ * @param {Record<string, string>} options.pages     path -> fixture file name ("{{path}}" in it is the requested path)
  * @param {string[]} options.sitemap                 paths listed in /sitemap.xml (for this server's own origin)
  * @param {Record<string, string>} [options.redirects] path -> Location of a 302
  * @param {string[]} [options.destroy]               paths whose socket is destroyed without a response
@@ -90,8 +90,8 @@ export async function startSite(options) {
       return;
     }
 
-    // "{{name}}" in a page is replaced with vars[name].
-    const html = Object.entries(vars).reduce((text, [name, value]) => text.replaceAll(`{{${name}}}`, value), fs.readFileSync(path.join(fixtureDir, file), 'utf-8'));
+    // "{{name}}" in a page is replaced with vars[name]; "{{path}}" with the requested path, so one template serves many pages.
+    const html = Object.entries({ path: pathname, ...vars }).reduce((text, [name, value]) => text.replaceAll(`{{${name}}}`, value), fs.readFileSync(path.join(fixtureDir, file), 'utf-8'));
     const body = Buffer.from(html, 'utf-8');
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
