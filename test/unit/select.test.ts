@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   groupBySection,
-  hreflangCodes,
   selectURLs,
   selectWithExtraPaths,
   resolvePaths,
@@ -126,14 +125,6 @@ test('homepage variants with a query string are single pages, not roots', () => 
   assert.equal(groupBySection([u('/de?filter=x')])[0].section, SINGLE_PAGES_SECTION);
   for (const url of [u('/'), ...real]) assert.ok(selection.urls.includes(url), `${url} not picked`);
   assert.deepEqual(selection.sections.find(s => s.section === ROOT_SECTION), { section: ROOT_SECTION, total: 1, picked: 1 });
-});
-
-test('hreflangCodes reads codes and primary subtags, ignoring x-default', () => {
-  const xml = `<url><loc>${u('/de-ch/a')}</loc>
-    <xhtml:link rel="alternate" hreflang="de-CH" href="${u('/de-ch/a')}"/>
-    <xhtml:link rel="alternate" hreflang='es' href="${u('/es/a')}"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="${u('/a')}"/></url>`;
-  assert.deepEqual(hreflangCodes(xml).sort(), ['de', 'de-ch', 'es']);
 });
 
 test('config: sectionRotation is the default and unknown values are rejected', () => {

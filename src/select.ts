@@ -13,7 +13,7 @@
 export const SELECTION_STRATEGIES = ['sectionRotation', 'ordered', 'reverse'] as const;
 export type SelectionStrategy = typeof SELECTION_STRATEGIES[number];
 
-/** Language prefixes stripped even when the sitemap has no hreflang links. */
+/** Language prefixes stripped before the section is read. */
 export const DEFAULT_LANGUAGES = ['de', 'fr', 'it', 'en', 'rm'];
 
 /** Section name of the homepage and language roots. */
@@ -213,21 +213,6 @@ function segmentsOf(url: string): string[] {
   } catch {
     return url.split(/[?#]/)[0].split('/').filter(Boolean);
   }
-}
-
-/**
- * hreflang values of a sitemap document, as lowercase codes plus their
- * primary subtag ("de-CH" → "de-ch", "de"). "x-default" is ignored.
- */
-export function hreflangCodes(xml: string): string[] {
-  const codes = new Set<string>();
-  for (const match of xml.matchAll(/hreflang\s*=\s*["']([^"']+)["']/gi)) {
-    const value = match[1].trim().toLowerCase();
-    if (!value || value === 'x-default') continue;
-    codes.add(value);
-    codes.add(value.split(/[-_]/)[0]);
-  }
-  return Array.from(codes);
 }
 
 export function isSelectionStrategy(value: unknown): value is SelectionStrategy {
