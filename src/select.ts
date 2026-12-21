@@ -108,6 +108,21 @@ export function countCandidates(sections: SectionStat[]): number {
   return sections.reduce((n, s) => n + s.total, 0);
 }
 
+/** Number of extra paths in a selection, after deduplication. */
+export function countExtraPaths(sections: SectionStat[]): number {
+  return sections.find(s => s.section === EXTRA_PATHS_SECTION)?.total ?? 0;
+}
+
+/**
+ * Extra paths are never truncated, so with as many or more of them than
+ * maxUrls no sitemap URL is tested. That is allowed, but must not go unnoticed.
+ */
+export function extraPathsWarning(sections: SectionStat[], maxUrls: number): string | undefined {
+  const extra = countExtraPaths(sections);
+  if (extra === 0 || extra < maxUrls || countCandidates(sections) === extra) return undefined;
+  return `⚠️ extraPaths (${extra}) fill maxUrls (${maxUrls}): no URL from the sitemap is tested. Raise maxUrls to add sitemap URLs.`;
+}
+
 /** Absolute URLs of the configured paths on the reference host. */
 export function resolvePaths(paths: string[], baseUrl: string): string[] {
   return paths.map(p => new URL(p, baseUrl).toString());

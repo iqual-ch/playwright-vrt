@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   countCandidates,
+  extraPathsWarning,
   groupBySection,
   selectURLs,
   selectWithExtraPaths,
@@ -177,6 +178,18 @@ test('extra paths beyond maxUrls are all tested, without sitemap URLs', () => {
   for (const strategy of ['sectionRotation', 'ordered', 'reverse'] as const) {
     assert.deepEqual(selectWithExtraPaths(bigFirstSitemap(), extra, 2, strategy).urls, extra);
   }
+});
+
+test('a warning says when extra paths leave no room for sitemap URLs', () => {
+  const extra = resolvePaths(['/a', '/b', '/b/', '/c'], host);
+  assert.equal(
+    extraPathsWarning(selectWithExtraPaths(bigFirstSitemap(), extra, 3).sections, 3),
+    '⚠️ extraPaths (3) fill maxUrls (3): no URL from the sitemap is tested. Raise maxUrls to add sitemap URLs.',
+  );
+  assert.match(extraPathsWarning(selectWithExtraPaths(bigFirstSitemap(), extra, 2).sections, 2)!, /extraPaths \(3\) fill maxUrls \(2\)/);
+  assert.equal(extraPathsWarning(selectWithExtraPaths(bigFirstSitemap(), extra, 4).sections, 4), undefined);
+  assert.equal(extraPathsWarning(selectWithExtraPaths(bigFirstSitemap(), [], 1).sections, 1), undefined);
+  assert.equal(extraPathsWarning(selectWithExtraPaths([], extra, 3).sections, 3), undefined, 'nothing from the sitemap left out');
 });
 
 test('config: extraPaths must start with a slash', () => {
