@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
 import { buildPlan, pathOf, probeHost, type HostProbe, type Plan } from './preflight.js';
+import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat, type SelectionStrategy } from './select.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -179,7 +180,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   const results = summarize(parsePlaywrightResults(outputDir), plan);
   results.exitCode = exitCode;
 
-  writeSummary(outputDir, config, results, plan);
+  writeSummary(outputDir, config, results, plan, readSelection(path.join(snapshotDir, 'selection.json')));
 
   return results;
 }
@@ -226,9 +227,14 @@ async function preflight(
   }
   const noted = plan.entries.filter(e => e.notes && e.notes.length > 0);
   if (noted.length > 0) {
-    console.log(`\n⚠️  Pre-flight notes for ${noted.length} URL(s) (still tested; use "exclude" in the config if these are expected):`);
+    // "exclude" does not apply to extra paths, so it is only suggested for the other URLs.
+    const extra = noted.some(e => e.extraPath);
+    const hint = noted.some(e => !e.extraPath)
+      ? `still tested; use "exclude" in the config if these are expected${extra ? '; extra paths ignore it' : ''}`
+      : 'still tested';
+    console.log(`\n⚠️  Pre-flight notes for ${noted.length} URL(s) (${hint}):`);
     for (const e of noted) {
-      console.log(`   - ${e.url}: ${e.notes!.join('; ')}`);
+      console.log(`   - ${e.url}${e.extraPath ? ' (extra path)' : ''}: ${e.notes!.join('; ')}`);
     }
   } else {
     console.log(`✓ All ${plan.entries.length} URLs answer with the same status on both hosts`);
@@ -379,7 +385,91 @@ function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
   return results;
 }
 
-function writeSummary(outputDir: string, config: VRTConfig, results: TestResults, plan: Plan): void {
+/**
+ * The URL selection, written to playwright-snapshots/selection.json and
+ * copied to summary.json as `selection`.
+ */
+export interface SelectionInfo {
+  strategy: SelectionStrategy;
+  /** Where the URLs came from: the sitemap, or the crawler when the sitemap failed. */
+  source: 'sitemap' | 'crawl';
+  /** URLs in the source, before include/exclude and before duplicates are removed. */
+  total: number;
+  /**
+   * Distinct URLs the selection picked from: the source URLs after
+   * include/exclude plus the extra paths not already among them. Equals the
+   * sum of the section totals.
+   */
+  filtered: number;
+  /** URLs and picks per section; the extra paths form the section "(extra paths)". */
+  sections: SectionStat[];
+}
+
+function readSelection(file: string): SelectionInfo | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf-8'));
+  } catch {
+    return undefined;
+  }
+}
+
+const SOURCE_WORDS: Record<string, { url: string; total: string }> = {
+  sitemap: { url: 'sitemap URL', total: 'in the sitemap' },
+  crawl: { url: 'crawled URL', total: 'found by the crawler' },
+};
+
+/** One sentence on what was tested out of what, for the summary of the section table. */
+export function selectionSentence(selection: SelectionInfo): string {
+  const words = SOURCE_WORDS[selection.source] || { url: 'URL', total: 'in the source' };
+  const picked = selection.sections.reduce((n, s) => n + s.picked, 0);
+  const extra = countExtraPaths(selection.sections);
+  const sourceSections = selection.sections.filter(s => s.section !== EXTRA_PATHS_SECTION);
+  const sourceUrls = countCandidates(sourceSections);
+  const inSections = `${plural(sourceUrls, words.url)} in ${plural(sourceSections.length, 'section')}`;
+  const before = `(${selection.total} ${words.total} before include/exclude)`;
+  if (extra === 0) {
+    return `${selection.strategy}: ${picked} of the ${inSections} tested ${before}.`;
+  }
+  // Extra paths are always tested in full; the rest of the budget goes to the source.
+  return `${selection.strategy}: ${picked} of ${selection.filtered} URLs tested: ${plural(extra, 'extra path')} `
+    + `and ${picked - extra} of the other ${inSections} ${before}.`;
+}
+
+/**
+ * Markdown lines with the selection sentence and the section table, folded
+ * in a <details> block so that the step summary of a passing run stays short.
+ * GitHub renders the table only with the blank lines around it.
+ */
+export function selectionLines(selection: SelectionInfo): string[] {
+  const lines = [
+    '', '### URL selection', '',
+    '<details>',
+    `<summary>${selectionSentence(selection)}</summary>`,
+    '',
+    '| Section | Picked | URLs |',
+    '|---|---:|---:|',
+  ];
+  for (const s of selection.sections) lines.push(`| ${codeCell(s.section)} | ${s.picked} | ${s.total} |`);
+  lines.push('', '</details>');
+  return lines;
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * Code span for a table cell: a path segment may contain "|", which would
+ * end the cell, or backticks, which need a longer fence.
+ */
+function codeCell(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) || []).map(run => run.length));
+  const fence = '`'.repeat(longest + 1);
+  const pad = longest > 0 ? ' ' : '';
+  return `${fence}${pad}${text.replace(/\|/g, '\\|')}${pad}${fence}`;
+}
+
+function writeSummary(outputDir: string, config: VRTConfig, results: TestResults, plan: Plan, selection?: SelectionInfo): void {
   fs.mkdirSync(outputDir, { recursive: true });
 
   const failed = results.outcomes.filter(o => o.status === 'failed' && !o.noBaseline);
@@ -412,6 +502,7 @@ function writeSummary(outputDir: string, config: VRTConfig, results: TestResults
     lines.push('', '### Pre-flight notes', '');
     for (const e of noted) lines.push(`- ${e.url}: ${e.notes!.join('; ')}`);
   }
+  if (selection) lines.push(...selectionLines(selection));
   lines.push('');
 
   fs.writeFileSync(path.join(outputDir, 'summary.md'), lines.join('\n'), 'utf-8');
@@ -425,6 +516,7 @@ function writeSummary(outputDir: string, config: VRTConfig, results: TestResults
     total: results.total,
     outcomes: results.outcomes,
     preflightNotes: noted.map(e => ({ url: e.url, notes: e.notes })),
+    selection,
   }, null, 2), 'utf-8');
 }
 
