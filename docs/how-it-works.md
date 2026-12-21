@@ -4,10 +4,10 @@ This page describes what a run does, step by step, and how a page is prepared be
 
 ## Steps
 
-1. **Collect the URLs.** The run reads the sitemap of the reference host, or the links on its homepage when the sitemap cannot be read or is empty. The list is cached; see [Baseline and cache](baseline-and-cache.md).
-2. **Filter and select.** It applies `include` and `exclude`, puts the `extraPaths` first and fills up to `maxUrls` by `selection`. See [URL selection](url-selection.md).
+1. **Collect the URLs.** The run reads the sitemap of the reference host, or the links on its homepage when the sitemap cannot be read or is empty. With [`paths`](url-selection.md#closed-set-of-paths) it takes the list from the config instead. The list is cached; see [Baseline and cache](baseline-and-cache.md).
+2. **Filter and select.** It applies `include` and `exclude`, puts the `extraPaths` first and fills up to `maxUrls` by `selection`. With `paths` this step is skipped. See [URL selection](url-selection.md).
 3. **Pre-flight.** It sends one request per URL to both hosts, to warm them up, follow redirects and log status differences. See [Pre-flight](#pre-flight).
-4. **Create the baseline.** It takes a screenshot of every URL on the reference host. The baseline is cached; see [Baseline and cache](baseline-and-cache.md). A URL whose reference screenshot fails (a timeout, an unstable page, a Cloudflare challenge or a missing extra path found by pre-flight) is listed with the reason and fails in the test phase as "no baseline"; see [Comparison](#comparison).
+4. **Create the baseline.** It takes a screenshot of every URL on the reference host. The baseline is cached; see [Baseline and cache](baseline-and-cache.md). A URL whose reference screenshot fails (a timeout, an unstable page, a Cloudflare challenge or a missing path from `extraPaths` or `paths` found by pre-flight) is listed with the reason and fails in the test phase as "no baseline"; see [Comparison](#comparison).
 5. **Run the tests.** It takes a screenshot of every URL on the test host and compares it with the baseline. See [Capture](#capture).
 6. **Write the report.** It writes the Playwright HTML report with the diffs, and `summary.md` and `summary.json`, to the output directory. See [Reports](reports.md).
 
@@ -18,7 +18,7 @@ With `preflight: true` (the default), the run sends one plain GET request per UR
 - It warms up a cold test site, so that every page has been rendered once before the timed screenshots.
 - It follows an on-host redirect of the reference host (for example `/` → `/de`), so both sides are compared on the same path.
 - It logs status anomalies to the summary; see [Pre-flight notes and plan.json](reports.md#pre-flight-notes-and-planjson).
-- A Cloudflare challenge is recognised by the response header `cf-mitigated: challenge`. A reference URL answered by a Cloudflare challenge, or an `extraPaths` entry answered with 404 or 410, gets no baseline and fails with that reason. Nothing else is excluded by pre-flight.
+- A Cloudflare challenge is recognised by the response header `cf-mitigated: challenge`. A reference URL answered by a Cloudflare challenge, or an `extraPaths` or `paths` entry answered with 404 or 410, gets no baseline and fails with that reason. Nothing else is excluded by pre-flight.
 
 The test host gets one request per URL on every run. Which requests the reference host gets with a valid cache is described under [When the cache is reused](baseline-and-cache.md#when-the-cache-is-reused).
 
