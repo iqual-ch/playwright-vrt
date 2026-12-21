@@ -63,6 +63,23 @@ test('sectionRotation covers every section when one section comes first', () => 
   assert.ok(selection.urls.includes(u('/de/news')), 'index page picked first');
 });
 
+test('sectionRotation: the worked example in the README', () => {
+  const urls = [
+    '/de', '/fr', '/de/products', '/de/products/chairs', '/de/products/chairs/oak', '/de/products/tables',
+    '/de/news/2026/launch', '/de/news', '/de/news/award', '/de/kontakt', '/fr/contact', '/de/imprint',
+  ].map(u);
+  const selection = selectURLs(urls, 6);
+  // Roots, then one URL per section, largest first; inside a section the lowest depth first, so /de/news before /de/news/2026/launch.
+  assert.deepEqual(selection.urls, ['/de', '/fr', '/de/products', '/de/products/chairs', '/de/news', '/de/kontakt'].map(u));
+  assert.deepEqual(selection.sections, [
+    { section: ROOT_SECTION, total: 2, picked: 2 },
+    { section: '/products', total: 4, picked: 2 },
+    { section: '/news', total: 3, picked: 1 },
+    { section: SINGLE_PAGES_SECTION, total: 3, picked: 1 },
+  ]);
+  assert.deepEqual(selectURLs(urls, 6, 'ordered').urls, urls.slice(0, 6));
+});
+
 test('ordered keeps the first maxUrls entries', () => {
   const urls = bigFirstSitemap();
   assert.deepEqual(selectURLs(urls, 25, 'ordered').urls, urls.slice(0, 25));
