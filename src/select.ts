@@ -18,8 +18,8 @@ export const DEFAULT_LANGUAGES = ['de', 'fr', 'it', 'en', 'rm'];
 
 /** Section name of the homepage and language roots. */
 export const ROOT_SECTION = '/';
-/** Section name of the paths pinned in the config. */
-export const PINNED_SECTION = '(pinned)';
+/** Section name of the extra paths from the config. */
+export const EXTRA_PATHS_SECTION = '(extra paths)';
 /** Section name of the shared group of single top-level pages. */
 export const SINGLE_PAGES_SECTION = '(single pages)';
 
@@ -71,30 +71,30 @@ export function selectURLs(
 }
 
 /**
- * Pinned URLs are always tested and come first; they count against maxUrls,
- * and a pinned URL that is also in the sitemap list counts once.
+ * Extra URLs are always tested and come first; they count against maxUrls,
+ * and an extra URL that is also in the sitemap list counts once.
  */
-export function selectWithPinned(
+export function selectWithExtraPaths(
   urls: string[],
-  pinned: string[],
+  extra: string[],
   maxUrls: number,
   strategy: SelectionStrategy = 'sectionRotation',
   languages: Iterable<string> = DEFAULT_LANGUAGES,
 ): Selection {
-  const pinnedKeys = new Set<string>();
-  const pins = pinned.filter(url => {
+  const extraKeys = new Set<string>();
+  const extras = extra.filter(url => {
     const key = urlKey(url);
-    if (pinnedKeys.has(key)) return false;
-    pinnedKeys.add(key);
+    if (extraKeys.has(key)) return false;
+    extraKeys.add(key);
     return true;
   });
-  if (pins.length === 0) return selectURLs(urls, maxUrls, strategy, languages);
-  const rest = urls.filter(url => !pinnedKeys.has(urlKey(url)));
-  const selection = selectURLs(rest, maxUrls - pins.length, strategy, languages);
+  if (extras.length === 0) return selectURLs(urls, maxUrls, strategy, languages);
+  const rest = urls.filter(url => !extraKeys.has(urlKey(url)));
+  const selection = selectURLs(rest, maxUrls - extras.length, strategy, languages);
   return {
     strategy,
-    urls: [...pins, ...selection.urls],
-    sections: [{ section: PINNED_SECTION, total: pins.length, picked: pins.length }, ...selection.sections],
+    urls: [...extras, ...selection.urls],
+    sections: [{ section: EXTRA_PATHS_SECTION, total: extras.length, picked: extras.length }, ...selection.sections],
   };
 }
 
