@@ -126,7 +126,8 @@ async function main() {
       hasExplicitReference = false;
     }
 
-    if (args.maxUrls) config.maxUrls = args.maxUrls;
+    // "paths" is the complete list, so the flag must not change the config (and its hash).
+    if (args.maxUrls && config.paths === undefined) config.maxUrls = args.maxUrls;
 
     validateConfig(config);
 
@@ -179,7 +180,7 @@ async function main() {
         console.log('   (Use --update-baseline to regenerate URLs)');
       }
     } else {
-      // Collect URLs from sitemap/crawler
+      // Collect URLs from sitemap/crawler, or take "paths" from the config
       if (args.updateBaseline) {
         console.log('\n🔄 Updating baseline (regenerating URLs)...');
       } else if (!cacheValid && fs.existsSync(urlsPath)) {
@@ -188,14 +189,24 @@ async function main() {
         console.log('\n🔍 Collecting URLs (first run)...');
       }
 
-      console.log(`   Source: ${config.referenceUrl}${config.sitemapPath || '/sitemap.xml'}`);
+      if (config.paths !== undefined) {
+        console.log(`   Source: ${config.paths.length} path${config.paths.length === 1 ? '' : 's'} from "paths" in the config (sitemap not read)`);
+      } else {
+        console.log(`   Source: ${config.referenceUrl}${config.sitemapPath || '/sitemap.xml'}`);
+      }
       const urlResult = await collectURLs(config);
 
-      const extra = countExtraPaths(urlResult.sections);
-      console.log(`✓ Found ${urlResult.total} URLs, ${urlResult.filtered} after include/exclude${extra ? ' and extraPaths' : ''}, testing ${urlResult.urls.length}`);
-      console.log(`  Source: ${urlResult.source}`);
-      const sections = urlResult.sections.length - (extra ? 1 : 0);
-      console.log(`  Selection: ${urlResult.strategy}, ${sections} section${sections === 1 ? '' : 's'}${extra ? `, ${extra} extra path${extra === 1 ? '' : 's'}` : ''}`);
+      if (urlResult.source === 'paths') {
+        const duplicates = urlResult.total - urlResult.filtered;
+        console.log(`✓ ${urlResult.filtered} path${urlResult.filtered === 1 ? '' : 's'} from the config${duplicates ? ` (${duplicates} duplicate${duplicates === 1 ? '' : 's'} removed)` : ''}, testing ${urlResult.urls.length}`);
+        console.log(`  Source: ${urlResult.source}`);
+      } else {
+        const extra = countExtraPaths(urlResult.sections);
+        console.log(`✓ Found ${urlResult.total} URLs, ${urlResult.filtered} after include/exclude${extra ? ' and extraPaths' : ''}, testing ${urlResult.urls.length}`);
+        console.log(`  Source: ${urlResult.source}`);
+        const sections = urlResult.sections.length - (extra ? 1 : 0);
+        console.log(`  Selection: ${urlResult.strategy}, ${sections} section${sections === 1 ? '' : 's'}${extra ? `, ${extra} extra path${extra === 1 ? '' : 's'}` : ''}`);
+      }
       if (args.verbose) {
         for (const s of urlResult.sections) console.log(`    ${s.section}: ${s.picked}/${s.total}`);
       }
@@ -340,7 +351,7 @@ Required (one of):
 Optional:
   --reference <url>      Reference URL (defaults to --test URL or config)
   --output <dir>         Output directory (default: ./playwright-report)
-  --max-urls <number>    Override config maxUrls
+  --max-urls <number>    Override config maxUrls (ignored with "paths")
   --project <name>       Playwright project to run (default: all)
   --verbose              Detailed logging
   --headed               Run browser in headed mode (visible)

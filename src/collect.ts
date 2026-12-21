@@ -5,18 +5,31 @@ import Sitemapper from 'sitemapper';
 import micromatch from 'micromatch';
 import { chromium } from 'playwright';
 import type { VRTConfig } from './config.js';
-import { countCandidates, extraPathsWarning, resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
+import { countCandidates, extraPathsWarning, resolvePaths, selectListedPaths, selectWithExtraPaths, type ReportedStrategy, type SectionStat } from './select.js';
 
 export interface URLCollectionResult {
   urls: string[];
-  source: 'sitemap' | 'crawl';
+  source: 'sitemap' | 'crawl' | 'paths';
   total: number;
   filtered: number;
-  strategy: SelectionStrategy;
+  strategy: ReportedStrategy;
   sections: SectionStat[];
 }
 
 export async function collectURLs(config: VRTConfig): Promise<URLCollectionResult> {
+  // A closed list: no request, and maxUrls, include, exclude and selection do not apply.
+  if (config.paths !== undefined) {
+    const listed = selectListedPaths(resolvePaths(config.paths, config.referenceUrl));
+    return {
+      urls: listed.urls,
+      source: 'paths',
+      total: config.paths.length,
+      filtered: countCandidates(listed.sections),
+      strategy: 'none',
+      sections: listed.sections,
+    };
+  }
+
   let urls: string[] = [];
   let source: 'sitemap' | 'crawl' = 'sitemap';
   const headers = config.extraHTTPHeaders || {};

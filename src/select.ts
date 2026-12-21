@@ -12,6 +12,8 @@
 
 export const SELECTION_STRATEGIES = ['sectionRotation', 'ordered', 'reverse'] as const;
 export type SelectionStrategy = typeof SELECTION_STRATEGIES[number];
+/** Strategy in the reports: `none` when the URLs are the `paths` list of the config. */
+export type ReportedStrategy = SelectionStrategy | 'none';
 
 /** Language prefixes stripped before the section is read. */
 export const DEFAULT_LANGUAGES = ['de', 'fr', 'it', 'en', 'rm'];
@@ -20,6 +22,8 @@ export const DEFAULT_LANGUAGES = ['de', 'fr', 'it', 'en', 'rm'];
 export const ROOT_SECTION = '/';
 /** Section name of the extra paths from the config. */
 export const EXTRA_PATHS_SECTION = '(extra paths)';
+/** Section name of the `paths` list from the config. */
+export const LISTED_PATHS_SECTION = '(paths)';
 /** Section name of the shared group of single top-level pages. */
 export const SINGLE_PAGES_SECTION = '(single pages)';
 
@@ -81,13 +85,8 @@ export function selectWithExtraPaths(
   strategy: SelectionStrategy = 'sectionRotation',
   languages: Iterable<string> = DEFAULT_LANGUAGES,
 ): Selection {
-  const extraKeys = new Set<string>();
-  const extras = extra.filter(url => {
-    const key = urlKey(url);
-    if (extraKeys.has(key)) return false;
-    extraKeys.add(key);
-    return true;
-  });
+  const extras = uniqueByKey(extra);
+  const extraKeys = new Set(extras.map(urlKey));
   if (extras.length === 0) return selectURLs(urls, maxUrls, strategy, languages);
   const rest = urls.filter(url => !extraKeys.has(urlKey(url)));
   const selection = selectURLs(rest, maxUrls - extras.length, strategy, languages);
@@ -96,6 +95,26 @@ export function selectWithExtraPaths(
     urls: [...extras, ...selection.urls],
     sections: [{ section: EXTRA_PATHS_SECTION, total: extras.length, picked: extras.length }, ...selection.sections],
   };
+}
+
+/**
+ * The `paths` list of the config: every URL is tested, in config order, once.
+ * No strategy and no maxUrls apply.
+ */
+export function selectListedPaths(urls: string[]): { urls: string[]; sections: SectionStat[] } {
+  const unique = uniqueByKey(urls);
+  return { urls: unique, sections: [{ section: LISTED_PATHS_SECTION, total: unique.length, picked: unique.length }] };
+}
+
+/** The URLs without duplicates by urlKey; the first spelling is kept. */
+function uniqueByKey(urls: string[]): string[] {
+  const keys = new Set<string>();
+  return urls.filter(url => {
+    const key = urlKey(url);
+    if (keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
 }
 
 /**

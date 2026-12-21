@@ -4,10 +4,12 @@ import {
   countCandidates,
   extraPathsWarning,
   groupBySection,
+  selectListedPaths,
   selectURLs,
   selectWithExtraPaths,
   resolvePaths,
   EXTRA_PATHS_SECTION,
+  LISTED_PATHS_SECTION,
   ROOT_SECTION,
   SINGLE_PAGES_SECTION,
 } from '../../src/select.js';
@@ -281,4 +283,30 @@ test('config: extraPaths must start with a slash', () => {
     { message: 'extraPaths must be a list of paths on the reference host starting with "/"' },
   );
   assert.equal('extraPaths' in mergeConfig(base), false, 'no default, so the config hash is unchanged');
+});
+
+test('selectListedPaths keeps the config order and the first spelling of a duplicate', () => {
+  const listed = selectListedPaths([u('/de/b'), u('/'), u('/de/a'), u('/de/b/'), 'http://www.example.com/de/a', u('/de/a?x=1')]);
+  assert.deepEqual(listed.urls, [u('/de/b'), u('/'), u('/de/a'), u('/de/a?x=1')]);
+  assert.deepEqual(listed.sections, [{ section: LISTED_PATHS_SECTION, total: 4, picked: 4 }]);
+  assert.equal(countCandidates(listed.sections), 4);
+  assert.equal(extraPathsWarning(listed.sections, 1), undefined);
+});
+
+test('summary sentence and table for paths', () => {
+  const sections = [{ section: LISTED_PATHS_SECTION, total: 2, picked: 2 }];
+  const sentence = selectionSentence({ strategy: 'none', source: 'paths', total: 2, filtered: 2, sections });
+  assert.equal(sentence, '2 paths from "paths" in the config tested.');
+  assert.doesNotMatch(sentence, /sitemap|include\/exclude/);
+  assert.equal(
+    selectionSentence({ strategy: 'none', source: 'paths', total: 3, filtered: 2, sections }),
+    '2 paths from "paths" in the config tested (1 duplicate removed).',
+  );
+  assert.equal(
+    selectionSentence({ strategy: 'none', source: 'paths', total: 1, filtered: 1, sections: [{ section: LISTED_PATHS_SECTION, total: 1, picked: 1 }] }),
+    '1 path from "paths" in the config tested.',
+  );
+  const lines = selectionLines({ strategy: 'none', source: 'paths', total: 2, filtered: 2, sections });
+  assert.ok(lines.includes('| `(paths)` | 2 | 2 |'));
+  assert.equal(lines.filter(l => l.startsWith('| `')).length, 1);
 });

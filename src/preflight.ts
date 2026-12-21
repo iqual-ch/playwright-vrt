@@ -29,9 +29,11 @@ export interface PlanEntry {
   notes?: string[];
   /** Set when the URL comes from `extraPaths` in the config. */
   extraPath?: boolean;
+  /** Set when the URL comes from `paths` in the config. */
+  listedPath?: boolean;
   /**
    * Reason the reference cannot be captured (bot challenge, missing extra
-   * path); the baseline is failed with it.
+   * or listed path); the baseline is failed with it.
    */
   referenceBlocked?: string;
   /** Error of the failed baseline capture, per Playwright project (viewport). */
@@ -134,6 +136,7 @@ export function buildPlan(
   const previousByUrl = new Map((previous?.entries || []).map(e => [e.url, e]));
   // From the config, so a cached run with reused reference probes decides the same way.
   const extraUrls = new Set(resolvePaths(config.extraPaths || [], config.referenceUrl));
+  const listedUrls = new Set(resolvePaths(config.paths || [], config.referenceUrl));
 
   const entries: PlanEntry[] = urls.map((url) => {
     const requestedPath = pathOf(url);
@@ -149,6 +152,7 @@ export function buildPlan(
       baselineFailed: prev?.baselineFailed,
     };
     if (extraUrls.has(url)) entry.extraPath = true;
+    if (listedUrls.has(url)) entry.listedPath = true;
     const notes: string[] = [];
 
     // Follow an on-host redirect of the reference (e.g. "/" -> "/de") so both sides compare the same path.
@@ -163,9 +167,9 @@ export function buildPlan(
           entry.referenceBlocked = `reference blocked by a Cloudflare challenge (HTTP ${reference.status})`;
           notes.push(entry.referenceBlocked);
         } else {
-          if (entry.extraPath && MISSING_STATUSES.has(reference.status)) {
-            // An extra path promises the page exists; its error page must not pass as a match.
-            entry.referenceBlocked = `extra path not found on the reference host (HTTP ${reference.status})`;
+          if ((entry.extraPath || entry.listedPath) && MISSING_STATUSES.has(reference.status)) {
+            // A path from the config promises the page exists; its error page must not pass as a match.
+            entry.referenceBlocked = `${entry.listedPath ? 'listed path' : 'extra path'} not found on the reference host (HTTP ${reference.status})`;
             notes.push(entry.referenceBlocked);
           } else if (reference.status >= 400) {
             notes.push(`reference HTTP ${reference.status}`);
