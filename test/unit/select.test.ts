@@ -12,7 +12,7 @@ import {
   SINGLE_PAGES_SECTION,
 } from '../../src/select.js';
 import { mergeConfig, validateConfig } from '../../src/config.js';
-import { selectionLines } from '../../src/runner.js';
+import { selectionLines, selectionSentence } from '../../src/runner.js';
 
 const host = 'https://www.example.com';
 const u = (p: string) => `${host}${p}`;
@@ -139,12 +139,63 @@ test('config: sectionRotation is the default and unknown values are rejected', (
 test('summary lists the sections and picks', () => {
   const lines = selectionLines({
     strategy: 'sectionRotation',
+    source: 'sitemap',
     total: 50,
     filtered: 40,
     sections: [{ section: '/', total: 1, picked: 1 }, { section: '/news', total: 39, picked: 4 }],
   });
-  assert.ok(lines.includes('sectionRotation: 5 of 40 URLs (50 in the source) from 2 sections.'));
-  assert.ok(lines.includes('| `/news` | 4 | 39 |'));
+  assert.deepEqual(lines, [
+    '', '### URL selection', '',
+    '<details>',
+    '<summary>sectionRotation: 5 of the 40 sitemap URLs in 2 sections tested (50 in the sitemap before include/exclude).</summary>',
+    '',
+    '| Section | Picked | URLs |',
+    '|---|---:|---:|',
+    '| `/` | 1 | 1 |',
+    '| `/news` | 4 | 39 |',
+    '',
+    '</details>',
+  ]);
+});
+
+test('summary sentence with extra paths outside the sitemap', () => {
+  const selection = selectWithExtraPaths([u('/de'), u('/de/news')], resolvePaths(['/de/cart', '/de/checkout'], host), 10);
+  assert.equal(
+    selectionSentence({ ...selection, source: 'sitemap', total: 2, filtered: countCandidates(selection.sections) }),
+    'sectionRotation: 4 of 4 URLs tested: 2 extra paths and 2 of the other 2 sitemap URLs in 2 sections (2 in the sitemap before include/exclude).',
+  );
+  const one = selectWithExtraPaths([u('/de')], resolvePaths(['/de/cart'], host), 10);
+  assert.equal(
+    selectionSentence({ ...one, source: 'sitemap', total: 1, filtered: 2 }),
+    'sectionRotation: 2 of 2 URLs tested: 1 extra path and 1 of the other 1 sitemap URL in 1 section (1 in the sitemap before include/exclude).',
+  );
+});
+
+test('summary sentence when extra paths fill maxUrls', () => {
+  const selection = selectWithExtraPaths(bigFirstSitemap(), resolvePaths(['/a', '/b', '/c'], host), 2, 'ordered');
+  assert.equal(
+    selectionSentence({ ...selection, source: 'sitemap', total: 80, filtered: countCandidates(selection.sections) }),
+    'ordered: 3 of 78 URLs tested: 3 extra paths and 0 of the other 75 sitemap URLs in 8 sections (80 in the sitemap before include/exclude).',
+  );
+});
+
+test('summary sentence for the crawler fallback', () => {
+  assert.equal(
+    selectionSentence({ strategy: 'reverse', source: 'crawl', total: 15, filtered: 12, sections: [{ section: '/', total: 12, picked: 10 }] }),
+    'reverse: 10 of the 12 crawled URLs in 1 section tested (15 found by the crawler before include/exclude).',
+  );
+});
+
+test('summary table escapes pipes and backticks in section names', () => {
+  const lines = selectionLines({
+    strategy: 'ordered',
+    source: 'sitemap',
+    total: 2,
+    filtered: 2,
+    sections: [{ section: '/a|b', total: 1, picked: 1 }, { section: '/c`d', total: 1, picked: 1 }],
+  });
+  assert.ok(lines.includes('| `/a\\|b` | 1 | 1 |'));
+  assert.ok(lines.includes('| `` /c`d `` | 1 | 1 |'));
 });
 
 test('extra paths come first and count against maxUrls', () => {

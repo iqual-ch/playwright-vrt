@@ -5,7 +5,8 @@ import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import { loadConfig, mergeConfig, validateConfig, computeConfigHash, type CLIOptions, type VRTConfig } from './config.js';
 import { collectURLs } from './collect.js';
-import { runVisualTests, printResults } from './runner.js';
+import { runVisualTests, printResults, type SelectionInfo } from './runner.js';
+import { countExtraPaths } from './select.js';
 import { ensureBrowserInstalled } from './browser.js';
 import { createHash } from 'crypto';
 
@@ -168,9 +169,11 @@ async function main() {
       console.log(`   Source: ${config.referenceUrl}${config.sitemapPath || '/sitemap.xml'}`);
       const urlResult = await collectURLs(config);
 
-      console.log(`✓ Found ${urlResult.total} URLs, filtered to ${urlResult.filtered}, using top ${urlResult.urls.length}`);
+      const extra = countExtraPaths(urlResult.sections);
+      console.log(`✓ Found ${urlResult.total} URLs, ${urlResult.filtered} after include/exclude${extra ? ' and extraPaths' : ''}, testing ${urlResult.urls.length}`);
       console.log(`  Source: ${urlResult.source}`);
-      console.log(`  Selection: ${urlResult.strategy}, ${urlResult.sections.length} sections`);
+      const sections = urlResult.sections.length - (extra ? 1 : 0);
+      console.log(`  Selection: ${urlResult.strategy}, ${sections} section${sections === 1 ? '' : 's'}${extra ? `, ${extra} extra path${extra === 1 ? '' : 's'}` : ''}`);
       if (args.verbose) {
         for (const s of urlResult.sections) console.log(`    ${s.section}: ${s.picked}/${s.total}`);
       }
@@ -179,12 +182,14 @@ async function main() {
 
       // Save URLs to snapshot directory (co-located with snapshots for easy caching)
       fs.writeFileSync(urlsPath, JSON.stringify(urls, null, 2), 'utf-8');
-      fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify({
+      const selection: SelectionInfo = {
         strategy: urlResult.strategy,
+        source: urlResult.source,
         total: urlResult.total,
         filtered: urlResult.filtered,
         sections: urlResult.sections,
-      }, null, 2), 'utf-8');
+      };
+      fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify(selection, null, 2), 'utf-8');
 
       // Save cache hashes based on final config object
       saveCacheHashes(snapshotDir, config);
