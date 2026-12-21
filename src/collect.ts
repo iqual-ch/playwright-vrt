@@ -5,7 +5,7 @@ import Sitemapper from 'sitemapper';
 import micromatch from 'micromatch';
 import { chromium } from 'playwright';
 import type { VRTConfig } from './config.js';
-import { resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
+import { countCandidates, resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
 
 export interface URLCollectionResult {
   urls: string[];
@@ -41,14 +41,13 @@ export async function collectURLs(config: VRTConfig): Promise<URLCollectionResul
 
   // Limit to maxUrls
   const extra = resolvePaths(config.extraPaths || [], config.referenceUrl);
-  const filteredCount = new Set([...extra, ...urls]).size;
   const selection = selectWithExtraPaths(urls, extra, config.maxUrls || 25, config.selection || 'sectionRotation');
 
   return {
     urls: selection.urls,
     source,
     total: totalUrls,
-    filtered: filteredCount,
+    filtered: countCandidates(selection.sections),
     strategy: selection.strategy,
     sections: selection.sections,
   };

@@ -98,6 +98,16 @@ export function selectWithExtraPaths(
   };
 }
 
+/**
+ * Number of distinct URLs a selection picked from, extra paths included.
+ * Taken from the section totals so it uses the same duplicate key as the
+ * selection (an extra path equal to a sitemap URL up to a trailing slash or
+ * the protocol counts once).
+ */
+export function countCandidates(sections: SectionStat[]): number {
+  return sections.reduce((n, s) => n + s.total, 0);
+}
+
 /** Absolute URLs of the configured paths on the reference host. */
 export function resolvePaths(paths: string[], baseUrl: string): string[] {
   return paths.map(p => new URL(p, baseUrl).toString());

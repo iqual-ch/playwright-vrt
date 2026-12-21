@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  countCandidates,
   groupBySection,
   selectURLs,
   selectWithExtraPaths,
@@ -160,6 +161,15 @@ test('an extra path that is also in the sitemap counts once', () => {
   assert.equal(selection.urls.length, 25);
   assert.equal(selection.urls.filter(x => x.includes('/de/news/page-3')).length, 1);
   assert.equal(selection.sections.find(s => s.section === '/news')!.total, 5);
+});
+
+test('an extra path differing only by trailing slash or protocol is one candidate', () => {
+  const urls = ['http://www.example.com/de', 'http://www.example.com/de/news/', 'http://www.example.com/de/jobs'];
+  const extra = resolvePaths(['/de/news', '/de/cart'], host);
+  const selection = selectWithExtraPaths(urls, extra, 25);
+  assert.equal(selection.urls.length, 4);
+  assert.equal(countCandidates(selection.sections), 4);
+  assert.equal(countCandidates(selectURLs(urls, 25).sections), 3);
 });
 
 test('extra paths beyond maxUrls are all tested, without sitemap URLs', () => {
