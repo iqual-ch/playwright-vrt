@@ -54,6 +54,9 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   assert.match(summaryMd, /\| 3 \| 0 \| 3 \|/);
 
   // The redirect on the reference host is followed and the final path is compared on both sides.
+  // A sitemap with at most maxUrls URLs is tested in full, in sitemap order.
+  assert.deepEqual(readJson(path.join(cwd, 'playwright-snapshots', 'urls.json')), SITEMAP.map((p) => `${reference.origin}${p}`));
+
   const plan = readJson(path.join(cwd, 'playwright-snapshots', 'plan.json'));
   const rootEntry = plan.entries.find((e) => e.url === `${reference.origin}/`);
   assert.ok(rootEntry, `plan.json has an entry for ${reference.origin}/: ${JSON.stringify(plan.entries.map((e) => e.url))}`);
@@ -306,6 +309,152 @@ test('I: a slow lazy image without dimensions is waited for, so its removal is a
   assert.equal(run.code, 1, describeRun('run', run, cwd));
   const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
   assert.equal(summary.failed, 1, describeRun('run', run, cwd));
+
+  ws.passed();
+});
+
+// More URLs than maxUrls: a homepage, a language root, a large section first, two small sections and two single pages.
+const SELECTION_SITEMAP = [
+  '/', '/fr',
+  '/de/products', ...Array.from({ length: 8 }, (_, i) => `/de/products/p${i + 1}`),
+  '/de/news', '/de/news/n1', '/de/news/n2',
+  '/de/jobs', '/de/jobs/j1',
+  '/de/contact', '/de/imprint',
+];
+
+/** Every sitemap path (except `omit`) and /de/cart, which is not in the sitemap, rendered from one template. */
+function selectionSite({ omit = [] } = {}) {
+  const pages = Object.fromEntries([...SELECTION_SITEMAP, '/de/cart'].filter((p) => !omit.includes(p)).map((p) => [p, 'page.html']));
+  return startSite({ pages, sitemap: SELECTION_SITEMAP });
+}
+
+test('J: sectionRotation picks the homepage, language roots and section index pages; the cached run keeps them, another CLI version regenerates them', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 6 });
+  const ws = keepOnFailure(t, cwd);
+  const urlsPath = path.join(cwd, 'playwright-snapshots', 'urls.json');
+
+  const first = await runCli(cwd);
+  assert.equal(first.code, 0, describeRun('first run', first, cwd));
+
+  // One URL per section per round after the roots: /de/products takes one slot, not five as with "ordered".
+  const expected = ['/', '/fr', '/de/products', '/de/news', '/de/jobs', '/de/contact'].map((p) => `${reference.origin}${p}`);
+  assert.deepEqual(readJson(urlsPath), expected, describeRun('first run', first, cwd));
+
+  const sections = [
+    { section: '/', total: 2, picked: 2 },
+    { section: '/products', total: 9, picked: 1 },
+    { section: '/news', total: 3, picked: 1 },
+    { section: '/jobs', total: 2, picked: 1 },
+    { section: '(single pages)', total: 2, picked: 1 },
+  ];
+  const selection = readJson(path.join(cwd, 'playwright-snapshots', 'selection.json'));
+  assert.deepEqual(selection, { strategy: 'sectionRotation', source: 'sitemap', total: 18, filtered: 18, sections });
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary.passed, 6, describeRun('first run', first, cwd));
+  assert.deepEqual(summary.selection, selection);
+  const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  for (const line of [
+    '### URL selection',
+    '<details>',
+    '<summary>sectionRotation: 6 of the 18 sitemap URLs in 5 sections tested (18 in the sitemap before include/exclude).</summary>',
+    '| `/products` | 1 | 9 |',
+    '| `(single pages)` | 1 | 2 |',
+    '</details>',
+  ]) {
+    assert.ok(summaryMd.split('\n').includes(line), `summary.md has the line ${JSON.stringify(line)}:\n${summaryMd}`);
+  }
+
+  // Cached run: same URLs, and the summary still carries the selection.
+  const second = await runCli(cwd);
+  assert.equal(second.code, 0, describeRun('second run', second, cwd));
+  assert.match(second.stdout, /Using cached URLs from previous run/, describeRun('second run', second, cwd));
+  assert.deepEqual(readJson(urlsPath), expected);
+  assert.deepEqual(readJson(path.join(cwd, 'playwright-report', 'summary.json')).selection, selection);
+  assert.match(fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8'), /<summary>sectionRotation: 6 of the 18 sitemap URLs/);
+
+  // A cache from another CLI version, or from one that did not store it (<= 0.7), is not reused: the selection may differ.
+  const hashPath = path.join(cwd, 'playwright-snapshots', '.cache-hash.json');
+  const version = readJson(hashPath).version;
+  assert.equal(typeof version, 'string', `.cache-hash.json stores the CLI version: ${fs.readFileSync(hashPath, 'utf-8')}`);
+  for (const [label, stored] of [['other version', '0.0.0'], ['no version', undefined]]) {
+    fs.writeFileSync(hashPath, JSON.stringify({ ...readJson(hashPath), version: stored }), 'utf-8');
+    const sitemapRequests = reference.requests.filter((r) => r.path === '/sitemap.xml').length;
+    const run = await runCli(cwd);
+    assert.equal(run.code, 0, describeRun(label, run, cwd));
+    assert.match(run.stdout, /CLI version changed, regenerating URLs/, describeRun(label, run, cwd));
+    assert.ok(reference.requests.filter((r) => r.path === '/sitemap.xml').length > sitemapRequests, `${label}: the sitemap is fetched again`);
+    assert.deepEqual(readJson(urlsPath), expected);
+    assert.equal(readJson(hashPath).version, version, `${label}: the cache stores the current version again`);
+  }
+
+  ws.passed();
+});
+
+test('K: "selection": "ordered" tests the first maxUrls sitemap entries, as before v0.8', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await selectionSite();
+  const site = await selectionSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 5, selection: 'ordered' });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 0, describeRun('run', run, cwd));
+  assert.deepEqual(
+    readJson(path.join(cwd, 'playwright-snapshots', 'urls.json')),
+    SELECTION_SITEMAP.slice(0, 5).map((p) => `${reference.origin}${p}`),
+  );
+  assert.equal(readJson(path.join(cwd, 'playwright-report', 'summary.json')).selection.strategy, 'ordered');
+
+  ws.passed();
+});
+
+test('L: extra paths come first and count against maxUrls; a missing one fails, a missing sitemap URL does not', { timeout: TEST_TIMEOUT }, async (t) => {
+  // /de/news is in the sitemap but answers 404 on both hosts; /de/missing is an extra path that answers 404.
+  const reference = await selectionSite({ omit: ['/de/news'] });
+  const site = await selectionSite({ omit: ['/de/news'] });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 6, extraPaths: ['/de/cart', '/de/missing'] });
+  const ws = keepOnFailure(t, cwd);
+  const url = (p) => `${reference.origin}${p}`;
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+
+  // Two extra paths leave four slots for the sitemap.
+  assert.deepEqual(
+    readJson(path.join(cwd, 'playwright-snapshots', 'urls.json')),
+    ['/de/cart', '/de/missing', '/', '/fr', '/de/products', '/de/news'].map(url),
+    describeRun('run', run, cwd),
+  );
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  const outcome = (p) => summary.outcomes.find((o) => o.url === url(p));
+  assert.equal(summary.passed, 5, describeRun('run', run, cwd));
+  assert.equal(summary.failed, 1, describeRun('run', run, cwd));
+
+  // The extra path outside the sitemap gets a baseline and is compared on the test host.
+  assert.equal(outcome('/de/cart')?.status, 'passed', JSON.stringify(summary.outcomes));
+  assert.ok(listPngs(path.join(cwd, 'playwright-snapshots')).some((p) => p.includes('cart')), 'baseline for /de/cart');
+  assert.ok(site.requests.some((r) => r.path === '/de/cart'), 'the test host served /de/cart');
+
+  assert.equal(outcome('/de/missing')?.status, 'failed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome('/de/missing').noBaseline, 'extra path not found on the reference host (HTTP 404)');
+  assert.equal(outcome('/de/news')?.status, 'passed', `a 404 from the sitemap only gets a note: ${JSON.stringify(summary.outcomes)}`);
+  assert.deepEqual(summary.preflightNotes.find((n) => n.url === url('/de/news'))?.notes, ['reference HTTP 404', 'test HTTP 404']);
+
+  assert.deepEqual(summary.selection.sections[0], { section: '(extra paths)', total: 2, picked: 2 });
+  const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  const lines = summaryMd.split('\n');
+  assert.ok(lines.includes('| `(extra paths)` | 2 | 2 |'), `summary.md:\n${summaryMd}`);
+  assert.ok(lines.includes(`- ${url('/de/missing')} [desktop]: extra path not found on the reference host (HTTP 404)`), `summary.md:\n${summaryMd}`);
+  assert.ok(
+    lines.includes('<summary>sectionRotation: 6 of 20 URLs tested: 2 extra paths and 4 of the other 18 sitemap URLs in 5 sections (18 in the sitemap before include/exclude).</summary>'),
+    `summary.md:\n${summaryMd}`,
+  );
 
   ws.passed();
 });

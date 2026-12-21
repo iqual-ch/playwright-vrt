@@ -4,7 +4,6 @@
   "sitemapPath": "/sitemap.xml",
   "maxUrls": 25,
   "selection": "sectionRotation",
-  "extraPaths": ["/de/cart"],
   "exclude": [
     "**/admin/**",
     "**/user/**"

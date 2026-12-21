@@ -58,6 +58,41 @@ export interface VRTConfig {
   };
 }
 
+/** Typed as a record so that a key added to VRTConfig fails to compile until it is listed here. */
+const CONFIG_KEYS: Record<keyof VRTConfig, true> = {
+  referenceUrl: true,
+  testUrl: true,
+  sitemapPath: true,
+  maxUrls: true,
+  selection: true,
+  extraPaths: true,
+  exclude: true,
+  include: true,
+  crawlOptions: true,
+  viewports: true,
+  threshold: true,
+  extraHTTPHeaders: true,
+  blockHosts: true,
+  blockDefaultHosts: true,
+  mask: true,
+  maskDefaults: true,
+  hide: true,
+  hideDefaults: true,
+  locale: true,
+  timezoneId: true,
+  workers: true,
+  preflight: true,
+  settle: true,
+};
+
+/** Top-level config keys this version knows. */
+export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set(Object.keys(CONFIG_KEYS));
+
+/** Top-level keys this version does not know (typos, or keys of another version). */
+export function unknownConfigKeys(config: object): string[] {
+  return Object.keys(config).filter(key => !KNOWN_CONFIG_KEYS.has(key));
+}
+
 export interface CLIOptions {
   reference?: string;
   test?: string;
@@ -272,6 +307,13 @@ export function computeConfigHash(config: any): string {
 }
 
 export function validateConfig(config: VRTConfig): void {
+  // A warning, not an error: a project may commit a key for a newer CLI
+  // version before that version is released.
+  const unknown = unknownConfigKeys(config);
+  if (unknown.length > 0) {
+    console.warn(`⚠️ Unknown config key(s) ignored: ${unknown.join(', ')}`);
+  }
+
   // Validate required URLs
   if (!config.testUrl) {
     throw new Error('testUrl is required');
@@ -313,21 +355,31 @@ export function validateConfig(config: VRTConfig): void {
     }
   }
 
+  // Fractions and negatives gave different counts per strategy. The CLI
+  // ignores `--max-urls 0` or a missing value, so it keeps the config value.
+  if (config.maxUrls !== undefined && (!Number.isInteger(config.maxUrls) || config.maxUrls < 1)) {
+    throw new Error('maxUrls must be a positive integer');
+  }
+
   if (config.selection !== undefined && !isSelectionStrategy(config.selection)) {
     throw new Error(`selection must be one of: ${SELECTION_STRATEGIES.join(', ')}`);
   }
 
   if (config.extraPaths !== undefined) {
+    if (!Array.isArray(config.extraPaths)) {
+      throw new Error('extraPaths must be a list of paths on the reference host starting with "/"');
+    }
     const referenceOrigin = new URL(config.referenceUrl).origin;
-    if (!Array.isArray(config.extraPaths) || config.extraPaths.some(p => {
+    const bad = config.extraPaths.findIndex(p => {
       if (typeof p !== 'string' || !p.startsWith('/')) return true;
       try {
         return new URL(p, config.referenceUrl).origin !== referenceOrigin;
       } catch {
         return true;
       }
-    })) {
-      throw new Error('extraPaths must be a list of paths on the reference host starting with "/"');
+    });
+    if (bad !== -1) {
+      throw new Error(`extraPaths: ${JSON.stringify(config.extraPaths[bad])} must be a path on the reference host starting with "/"`);
     }
   }
 

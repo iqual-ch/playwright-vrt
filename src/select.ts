@@ -13,7 +13,7 @@
 export const SELECTION_STRATEGIES = ['sectionRotation', 'ordered', 'reverse'] as const;
 export type SelectionStrategy = typeof SELECTION_STRATEGIES[number];
 
-/** Language prefixes stripped even when the sitemap has no hreflang links. */
+/** Language prefixes stripped before the section is read. */
 export const DEFAULT_LANGUAGES = ['de', 'fr', 'it', 'en', 'rm'];
 
 /** Section name of the homepage and language roots. */
@@ -98,6 +98,31 @@ export function selectWithExtraPaths(
   };
 }
 
+/**
+ * Number of distinct URLs a selection picked from, extra paths included.
+ * Taken from the section totals so it uses the same duplicate key as the
+ * selection (an extra path equal to a sitemap URL up to a trailing slash or
+ * the protocol counts once).
+ */
+export function countCandidates(sections: SectionStat[]): number {
+  return sections.reduce((n, s) => n + s.total, 0);
+}
+
+/** Number of extra paths in a selection, after deduplication. */
+export function countExtraPaths(sections: SectionStat[]): number {
+  return sections.find(s => s.section === EXTRA_PATHS_SECTION)?.total ?? 0;
+}
+
+/**
+ * Extra paths are never truncated, so with as many or more of them than
+ * maxUrls no sitemap URL is tested. That is allowed, but must not go unnoticed.
+ */
+export function extraPathsWarning(sections: SectionStat[], maxUrls: number): string | undefined {
+  const extra = countExtraPaths(sections);
+  if (extra === 0 || extra < maxUrls || countCandidates(sections) === extra) return undefined;
+  return `⚠️ extraPaths (${extra}) fill maxUrls (${maxUrls}): no URL from the sitemap is tested. Raise maxUrls to add sitemap URLs.`;
+}
+
 /** Absolute URLs of the configured paths on the reference host. */
 export function resolvePaths(paths: string[], baseUrl: string): string[] {
   return paths.map(p => new URL(p, baseUrl).toString());
@@ -115,7 +140,8 @@ function urlKey(url: string): string {
 
 /**
  * Assign every URL to a section: the first path segment after an optional
- * language prefix. Sections with a single URL at depth 1 share one group.
+ * language prefix. Only "/" and the language roots without a query string
+ * are roots. Sections with a single URL at depth 1 share one group.
  */
 export function groupBySection(urls: string[], languages: Iterable<string> = DEFAULT_LANGUAGES): Entry[] {
   const langs = new Set(Array.from(languages, l => l.toLowerCase()));
@@ -124,12 +150,14 @@ export function groupBySection(urls: string[], languages: Iterable<string> = DEF
     if (segments.length > 0 && langs.has(segments[0].toLowerCase())) {
       segments = segments.slice(1);
     }
-    return {
-      url,
-      index,
-      section: segments.length === 0 ? ROOT_SECTION : `/${segments[0]}`,
-      depth: segments.length,
-    };
+    if (segments.length === 0) {
+      // "/?page=3" is a homepage variant, not a root: roots are taken
+      // without a cap, so variants could use up the whole budget.
+      return hasQuery(url)
+        ? { url, index, section: SINGLE_PAGES_SECTION, depth: 1 }
+        : { url, index, section: ROOT_SECTION, depth: 0 };
+    }
+    return { url, index, section: `/${segments[0]}`, depth: segments.length };
   });
 
   const bySection = new Map<string, Entry[]>();
@@ -196,27 +224,20 @@ function sectionStats(entries: Entry[], picked: Set<number>): SectionStat[] {
   return Array.from(stats.values());
 }
 
+function hasQuery(url: string): boolean {
+  try {
+    return new URL(url).search !== '';
+  } catch {
+    return /\?[^#]/.test(url);
+  }
+}
+
 function segmentsOf(url: string): string[] {
   try {
     return new URL(url).pathname.split('/').filter(Boolean);
   } catch {
     return url.split(/[?#]/)[0].split('/').filter(Boolean);
   }
-}
-
-/**
- * hreflang values of a sitemap document, as lowercase codes plus their
- * primary subtag ("de-CH" → "de-ch", "de"). "x-default" is ignored.
- */
-export function hreflangCodes(xml: string): string[] {
-  const codes = new Set<string>();
-  for (const match of xml.matchAll(/hreflang\s*=\s*["']([^"']+)["']/gi)) {
-    const value = match[1].trim().toLowerCase();
-    if (!value || value === 'x-default') continue;
-    codes.add(value);
-    codes.add(value.split(/[-_]/)[0]);
-  }
-  return Array.from(codes);
 }
 
 export function isSelectionStrategy(value: unknown): value is SelectionStrategy {

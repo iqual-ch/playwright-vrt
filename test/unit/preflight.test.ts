@@ -100,3 +100,60 @@ test('a Cloudflare challenge on the test host only adds a note', () => {
   assert.equal(plan.entries[0].referenceBlocked, undefined);
   assert.deepEqual(plan.entries[0].notes, ['test blocked by a Cloudflare challenge (HTTP 403)']);
 });
+
+const extraConfig = mergeConfig({
+  referenceUrl: 'https://ref.example',
+  testUrl: 'https://test.example',
+  extraPaths: ['/de/cart'],
+}) as any;
+const extraUrl = 'https://ref.example/de/cart';
+
+function planFor(url: string, referenceStatus: number, cfg = extraConfig) {
+  const reference = new Map([[pathOf(url), probe({ status: referenceStatus, finalUrl: url })]]);
+  const test_ = new Map([[pathOf(url), probe({ status: referenceStatus, finalUrl: url.replace('ref.example', 'test.example') })]]);
+  return buildPlan([url], cfg, reference, test_);
+}
+
+test('an extra path answered with 404 by the reference is marked as blocked with the reason', () => {
+  const entry = planFor(extraUrl, 404).entries[0];
+  assert.equal(entry.extraPath, true);
+  assert.equal(entry.referenceBlocked, 'extra path not found on the reference host (HTTP 404)');
+  assert.deepEqual(entry.notes, ['extra path not found on the reference host (HTTP 404)', 'test HTTP 404']);
+});
+
+test('an extra path answered with 410 by the reference is marked as blocked', () => {
+  const entry = planFor(extraUrl, 410).entries[0];
+  assert.equal(entry.referenceBlocked, 'extra path not found on the reference host (HTTP 410)');
+});
+
+test('an extra path answered with 403 or 503 by the reference only adds a note', () => {
+  for (const status of [403, 503]) {
+    const entry = planFor(extraUrl, status).entries[0];
+    assert.equal(entry.extraPath, true);
+    assert.equal(entry.referenceBlocked, undefined);
+    assert.deepEqual(entry.notes, [`reference HTTP ${status}`, `test HTTP ${status}`]);
+  }
+});
+
+test('a sitemap URL answered with 404 by the reference only adds a note', () => {
+  const entry = planFor('https://ref.example/de/old', 404).entries[0];
+  assert.equal(entry.extraPath, undefined);
+  assert.equal(entry.referenceBlocked, undefined);
+  assert.deepEqual(entry.notes, ['reference HTTP 404', 'test HTTP 404']);
+});
+
+test('without extraPaths in the config the same URL with 404 only adds a note', () => {
+  const entry = planFor(extraUrl, 404, config).entries[0];
+  assert.equal(entry.extraPath, undefined);
+  assert.equal(entry.referenceBlocked, undefined);
+});
+
+test('a cached run decides from the stored reference probe: a missing extra path stays blocked', () => {
+  const first = planFor(extraUrl, 404);
+  first.entries[0].baselineFailed = { desktop: first.entries[0].referenceBlocked! };
+  // Cached run: the reference is not probed again, only the test host.
+  const test_ = new Map([[pathOf(extraUrl), probe({ status: 404, finalUrl: 'https://test.example/de/cart' })]]);
+  const entry = buildPlan([extraUrl], extraConfig, undefined, test_, first).entries[0];
+  assert.equal(entry.referenceBlocked, 'extra path not found on the reference host (HTTP 404)');
+  assert.deepEqual(entry.baselineFailed, { desktop: 'extra path not found on the reference host (HTTP 404)' });
+});

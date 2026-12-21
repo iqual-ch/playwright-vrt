@@ -5,7 +5,8 @@ import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import { loadConfig, mergeConfig, validateConfig, computeConfigHash, type CLIOptions, type VRTConfig } from './config.js';
 import { collectURLs } from './collect.js';
-import { runVisualTests, printResults } from './runner.js';
+import { runVisualTests, printResults, type SelectionInfo } from './runner.js';
+import { countExtraPaths } from './select.js';
 import { ensureBrowserInstalled } from './browser.js';
 import { createHash } from 'crypto';
 
@@ -21,7 +22,25 @@ function computeFileHash(filePath: string): string {
 }
 
 /**
- * Check if cache is valid by comparing stored hashes
+ * Version of this package, or undefined when package.json can't be read
+ * (the cache is then never reused). The built CLI (dist/src/cli.js) sits one
+ * directory deeper below package.json than src/cli.ts run with tsx.
+ */
+function cliVersion(): string | undefined {
+  for (const dir of [path.join(__dirname, '..'), path.join(__dirname, '..', '..')]) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf-8'));
+      if (pkg.name === '@iqual/playwright-vrt' && typeof pkg.version === 'string') return pkg.version;
+    } catch {
+      // Not here, try one level up.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Check if cache is valid by comparing stored hashes and the CLI version:
+ * another version may select other URLs from the same config.
  */
 function isCacheValid(snapshotDir: string, config: any): boolean {
   const hashFile = path.join(snapshotDir, '.cache-hash.json');
@@ -43,7 +62,10 @@ function isCacheValid(snapshotDir: string, config: any): boolean {
     // Log cache timestamp
     console.log(`   Cache timestamp: ${stored.timestamp}`);
 
-    return stored.config === currentHashes.config &&
+    const version = cliVersion();
+    return version !== undefined &&
+           stored.version === version &&
+           stored.config === currentHashes.config &&
            stored.testFile === currentHashes.testFile;
   } catch {
     return false;
@@ -58,6 +80,7 @@ function saveCacheHashes(snapshotDir: string, config: any): void {
   const testFilePath = path.join(packageDir, 'tests', 'vrt.spec.js');
 
   const hashes = {
+    version: cliVersion(),
     config: computeConfigHash(config),
     testFile: fs.existsSync(testFilePath) ? computeFileHash(testFilePath) : '',
     timestamp: new Date().toISOString(),
@@ -160,7 +183,7 @@ async function main() {
       if (args.updateBaseline) {
         console.log('\n🔄 Updating baseline (regenerating URLs)...');
       } else if (!cacheValid && fs.existsSync(urlsPath)) {
-        console.log('\n🔄 Config or test file changed, regenerating URLs...');
+        console.log('\n🔄 Config, test file or CLI version changed, regenerating URLs...');
       } else {
         console.log('\n🔍 Collecting URLs (first run)...');
       }
@@ -168,9 +191,11 @@ async function main() {
       console.log(`   Source: ${config.referenceUrl}${config.sitemapPath || '/sitemap.xml'}`);
       const urlResult = await collectURLs(config);
 
-      console.log(`✓ Found ${urlResult.total} URLs, filtered to ${urlResult.filtered}, using top ${urlResult.urls.length}`);
+      const extra = countExtraPaths(urlResult.sections);
+      console.log(`✓ Found ${urlResult.total} URLs, ${urlResult.filtered} after include/exclude${extra ? ' and extraPaths' : ''}, testing ${urlResult.urls.length}`);
       console.log(`  Source: ${urlResult.source}`);
-      console.log(`  Selection: ${urlResult.strategy}, ${urlResult.sections.length} sections`);
+      const sections = urlResult.sections.length - (extra ? 1 : 0);
+      console.log(`  Selection: ${urlResult.strategy}, ${sections} section${sections === 1 ? '' : 's'}${extra ? `, ${extra} extra path${extra === 1 ? '' : 's'}` : ''}`);
       if (args.verbose) {
         for (const s of urlResult.sections) console.log(`    ${s.section}: ${s.picked}/${s.total}`);
       }
@@ -179,12 +204,14 @@ async function main() {
 
       // Save URLs to snapshot directory (co-located with snapshots for easy caching)
       fs.writeFileSync(urlsPath, JSON.stringify(urls, null, 2), 'utf-8');
-      fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify({
+      const selection: SelectionInfo = {
         strategy: urlResult.strategy,
+        source: urlResult.source,
         total: urlResult.total,
         filtered: urlResult.filtered,
         sections: urlResult.sections,
-      }, null, 2), 'utf-8');
+      };
+      fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify(selection, null, 2), 'utf-8');
 
       // Save cache hashes based on final config object
       saveCacheHashes(snapshotDir, config);
