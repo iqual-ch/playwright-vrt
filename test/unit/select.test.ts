@@ -80,6 +80,13 @@ test('sectionRotation: the worked example in the README', () => {
   assert.deepEqual(selectURLs(urls, 6, 'ordered').urls, urls.slice(0, 6));
 });
 
+test('sectionRotation: the largest section gets a round first, ties go to the first in the sitemap', () => {
+  // /c is the largest section but appears last; /b and /a tie.
+  const urls = ['/', '/b/1', '/b/2', '/a/1', '/a/2', '/c/1', '/c/2', '/c/3'].map(u);
+  assert.deepEqual(selectURLs(urls, 2).urls, ['/', '/c/1'].map(u));
+  assert.deepEqual(selectURLs(urls, 3).urls, ['/', '/b/1', '/c/1'].map(u));
+});
+
 test('ordered keeps the first maxUrls entries', () => {
   const urls = bigFirstSitemap();
   assert.deepEqual(selectURLs(urls, 25, 'ordered').urls, urls.slice(0, 25));
