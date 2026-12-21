@@ -322,9 +322,9 @@ const SELECTION_SITEMAP = [
   '/de/contact', '/de/imprint',
 ];
 
-/** Every sitemap path (except `omit`), rendered from one template. */
+/** Every sitemap path (except `omit`) and /de/cart, which is not in the sitemap, rendered from one template. */
 function selectionSite({ omit = [] } = {}) {
-  const pages = Object.fromEntries(SELECTION_SITEMAP.filter((p) => !omit.includes(p)).map((p) => [p, 'page.html']));
+  const pages = Object.fromEntries([...SELECTION_SITEMAP, '/de/cart'].filter((p) => !omit.includes(p)).map((p) => [p, 'page.html']));
   return startSite({ pages, sitemap: SELECTION_SITEMAP });
 }
 
@@ -393,6 +393,53 @@ test('K: "selection": "ordered" tests the first maxUrls sitemap entries, as befo
     SELECTION_SITEMAP.slice(0, 5).map((p) => `${reference.origin}${p}`),
   );
   assert.equal(readJson(path.join(cwd, 'playwright-report', 'summary.json')).selection.strategy, 'ordered');
+
+  ws.passed();
+});
+
+test('L: extra paths come first and count against maxUrls; a missing one fails, a missing sitemap URL does not', { timeout: TEST_TIMEOUT }, async (t) => {
+  // /de/news is in the sitemap but answers 404 on both hosts; /de/missing is an extra path that answers 404.
+  const reference = await selectionSite({ omit: ['/de/news'] });
+  const site = await selectionSite({ omit: ['/de/news'] });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 6, extraPaths: ['/de/cart', '/de/missing'] });
+  const ws = keepOnFailure(t, cwd);
+  const url = (p) => `${reference.origin}${p}`;
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+
+  // Two extra paths leave four slots for the sitemap.
+  assert.deepEqual(
+    readJson(path.join(cwd, 'playwright-snapshots', 'urls.json')),
+    ['/de/cart', '/de/missing', '/', '/fr', '/de/products', '/de/news'].map(url),
+    describeRun('run', run, cwd),
+  );
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  const outcome = (p) => summary.outcomes.find((o) => o.url === url(p));
+  assert.equal(summary.passed, 5, describeRun('run', run, cwd));
+  assert.equal(summary.failed, 1, describeRun('run', run, cwd));
+
+  // The extra path outside the sitemap gets a baseline and is compared on the test host.
+  assert.equal(outcome('/de/cart')?.status, 'passed', JSON.stringify(summary.outcomes));
+  assert.ok(listPngs(path.join(cwd, 'playwright-snapshots')).some((p) => p.includes('cart')), 'baseline for /de/cart');
+  assert.ok(site.requests.some((r) => r.path === '/de/cart'), 'the test host served /de/cart');
+
+  assert.equal(outcome('/de/missing')?.status, 'failed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome('/de/missing').noBaseline, 'extra path not found on the reference host (HTTP 404)');
+  assert.equal(outcome('/de/news')?.status, 'passed', `a 404 from the sitemap only gets a note: ${JSON.stringify(summary.outcomes)}`);
+  assert.deepEqual(summary.preflightNotes.find((n) => n.url === url('/de/news'))?.notes, ['reference HTTP 404', 'test HTTP 404']);
+
+  assert.deepEqual(summary.selection.sections[0], { section: '(extra paths)', total: 2, picked: 2 });
+  const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  const lines = summaryMd.split('\n');
+  assert.ok(lines.includes('| `(extra paths)` | 2 | 2 |'), `summary.md:\n${summaryMd}`);
+  assert.ok(lines.includes(`- ${url('/de/missing')} [desktop]: extra path not found on the reference host (HTTP 404)`), `summary.md:\n${summaryMd}`);
+  assert.ok(
+    lines.includes('<summary>sectionRotation: 6 of 20 URLs tested: 2 extra paths and 4 of the other 18 sitemap URLs in 5 sections (18 in the sitemap before include/exclude).</summary>'),
+    `summary.md:\n${summaryMd}`,
+  );
 
   ws.passed();
 });
