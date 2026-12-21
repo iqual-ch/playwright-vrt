@@ -328,7 +328,7 @@ function selectionSite({ omit = [] } = {}) {
   return startSite({ pages, sitemap: SELECTION_SITEMAP });
 }
 
-test('J: sectionRotation picks the homepage, language roots and section index pages; the cached run keeps them', { timeout: TEST_TIMEOUT }, async (t) => {
+test('J: sectionRotation picks the homepage, language roots and section index pages; the cached run keeps them, another CLI version regenerates them', { timeout: TEST_TIMEOUT }, async (t) => {
   const reference = await selectionSite();
   const site = await selectionSite();
   t.after(() => Promise.all([reference.close(), site.close()]));
@@ -375,6 +375,21 @@ test('J: sectionRotation picks the homepage, language roots and section index pa
   assert.deepEqual(readJson(urlsPath), expected);
   assert.deepEqual(readJson(path.join(cwd, 'playwright-report', 'summary.json')).selection, selection);
   assert.match(fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8'), /<summary>sectionRotation: 6 of the 18 sitemap URLs/);
+
+  // A cache from another CLI version, or from one that did not store it (<= 0.7), is not reused: the selection may differ.
+  const hashPath = path.join(cwd, 'playwright-snapshots', '.cache-hash.json');
+  const version = readJson(hashPath).version;
+  assert.equal(typeof version, 'string', `.cache-hash.json stores the CLI version: ${fs.readFileSync(hashPath, 'utf-8')}`);
+  for (const [label, stored] of [['other version', '0.0.0'], ['no version', undefined]]) {
+    fs.writeFileSync(hashPath, JSON.stringify({ ...readJson(hashPath), version: stored }), 'utf-8');
+    const sitemapRequests = reference.requests.filter((r) => r.path === '/sitemap.xml').length;
+    const run = await runCli(cwd);
+    assert.equal(run.code, 0, describeRun(label, run, cwd));
+    assert.match(run.stdout, /CLI version changed, regenerating URLs/, describeRun(label, run, cwd));
+    assert.ok(reference.requests.filter((r) => r.path === '/sitemap.xml').length > sitemapRequests, `${label}: the sitemap is fetched again`);
+    assert.deepEqual(readJson(urlsPath), expected);
+    assert.equal(readJson(hashPath).version, version, `${label}: the cache stores the current version again`);
+  }
 
   ws.passed();
 });
