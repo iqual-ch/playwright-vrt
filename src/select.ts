@@ -115,7 +115,8 @@ function urlKey(url: string): string {
 
 /**
  * Assign every URL to a section: the first path segment after an optional
- * language prefix. Sections with a single URL at depth 1 share one group.
+ * language prefix. Only "/" and the language roots without a query string
+ * are roots. Sections with a single URL at depth 1 share one group.
  */
 export function groupBySection(urls: string[], languages: Iterable<string> = DEFAULT_LANGUAGES): Entry[] {
   const langs = new Set(Array.from(languages, l => l.toLowerCase()));
@@ -124,12 +125,14 @@ export function groupBySection(urls: string[], languages: Iterable<string> = DEF
     if (segments.length > 0 && langs.has(segments[0].toLowerCase())) {
       segments = segments.slice(1);
     }
-    return {
-      url,
-      index,
-      section: segments.length === 0 ? ROOT_SECTION : `/${segments[0]}`,
-      depth: segments.length,
-    };
+    if (segments.length === 0) {
+      // "/?page=3" is a homepage variant, not a root: roots are taken
+      // without a cap, so variants could use up the whole budget.
+      return hasQuery(url)
+        ? { url, index, section: SINGLE_PAGES_SECTION, depth: 1 }
+        : { url, index, section: ROOT_SECTION, depth: 0 };
+    }
+    return { url, index, section: `/${segments[0]}`, depth: segments.length };
   });
 
   const bySection = new Map<string, Entry[]>();
@@ -194,6 +197,14 @@ function sectionStats(entries: Entry[], picked: Set<number>): SectionStat[] {
     if (picked.has(e.index)) s.picked++;
   }
   return Array.from(stats.values());
+}
+
+function hasQuery(url: string): boolean {
+  try {
+    return new URL(url).search !== '';
+  } catch {
+    return /\?[^#]/.test(url);
+  }
 }
 
 function segmentsOf(url: string): string[] {

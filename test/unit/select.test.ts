@@ -116,6 +116,18 @@ test('multilingual roots come first', () => {
   assert.deepEqual(selectURLs(urls, 4).urls, [u('/de/a/1'), u('/de'), u('/fr'), u('/it')]);
 });
 
+test('homepage variants with a query string are single pages, not roots', () => {
+  const urls = [u('/')];
+  for (let i = 1; i <= 30; i++) urls.push(u(`/?page=${i}`));
+  const real = [u('/news'), u('/news/a'), u('/jobs'), u('/jobs/a'), u('/jobs/b')];
+  urls.push(...real);
+  const selection = selectURLs(urls, 25);
+  assert.equal(selection.urls.length, 25);
+  assert.equal(groupBySection([u('/de?filter=x')])[0].section, SINGLE_PAGES_SECTION);
+  for (const url of [u('/'), ...real]) assert.ok(selection.urls.includes(url), `${url} not picked`);
+  assert.deepEqual(selection.sections.find(s => s.section === ROOT_SECTION), { section: ROOT_SECTION, total: 1, picked: 1 });
+});
+
 test('hreflangCodes reads codes and primary subtags, ignoring x-default', () => {
   const xml = `<url><loc>${u('/de-ch/a')}</loc>
     <xhtml:link rel="alternate" hreflang="de-CH" href="${u('/de-ch/a')}"/>
