@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'fs';
 import {
   mergeConfig,
   validateConfig,
+  unknownConfigKeys,
+  KNOWN_CONFIG_KEYS,
+  DEFAULT_CONFIG,
   DEFAULT_BLOCK_HOSTS,
   DEFAULT_MASK,
   DEFAULT_HIDE,
@@ -98,4 +102,26 @@ test('validateConfig throws for an out-of-range maxDiffPixelRatio', () => {
 test('validateConfig throws for a missing testUrl', () => {
   const config = mergeConfig({ referenceUrl: 'https://b.example' }) as VRTConfig;
   assert.throws(() => validateConfig(config));
+});
+
+test('known config keys cover the defaults and the example config', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../../playwright-vrt.config.example.json', import.meta.url), 'utf-8'));
+  for (const key of [...Object.keys(DEFAULT_CONFIG), ...Object.keys(example)]) {
+    assert.ok(KNOWN_CONFIG_KEYS.has(key), `${key} is missing from the known config keys`);
+  }
+  assert.deepEqual(unknownConfigKeys(mergeConfig(example)), []);
+});
+
+test('validateConfig warns once about unknown top-level keys and does not throw', (t) => {
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+
+  validateConfig(mergeConfig({ ...base, maxUrls: 10, blockHosts: ['127.0.0.1'] }));
+  assert.equal(warn.mock.callCount(), 0);
+
+  const config = mergeConfig({ ...base, selectoin: 'ordered', extraPath: ['/de'] } as any);
+  assert.deepEqual(unknownConfigKeys(config), ['selectoin', 'extraPath']);
+  assert.doesNotThrow(() => validateConfig(config));
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(warn.mock.calls[0].arguments[0], '⚠️ Unknown config key(s) ignored: selectoin, extraPath');
 });
