@@ -176,6 +176,7 @@ The two roots come first. In the first round `/products`, `/news` and `(single p
 
 - **Flat URLs.** If all content is on the top level (`/my-article`), all of it is in `(single pages)` and the picks follow the sitemap order. Add a typical detail page with `extraPaths`.
 - **Test and internal pages.** A section with test or internal pages gets a slot like any other section. Check the section table in the run summary once and add such sections to `exclude`.
+- **Several languages.** The language prefix is ignored for the depth too, so `/fr/products` comes before `/de/products/chairs`. Top-level pages with translated paths (`/de/kontakt`, `/fr/contact`) are separate single pages; a top-level page with the same path in several languages (`/de/faq`, `/en/faq`) forms a section of its own and gets a pick per round. On a site in two or more languages with a small `maxUrls`, the picks can be index and top-level pages in each language and no page below them. Add a typical detail page with `extraPaths`, or `exclude` a language that uses the same templates.
 - **Priority by order.** A hand-written sitemap that lists the important pages first should use `"selection": "ordered"`.
 - **Other language prefixes.** On a site with a language prefix outside the list above (`/es/...`), each such language is one section of its own and gets one URL per round. If one language is enough, `exclude` the others.
 
