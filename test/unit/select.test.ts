@@ -195,6 +195,15 @@ test('a warning says when extra paths leave no room for sitemap URLs', () => {
 test('config: extraPaths must start with a slash', () => {
   const base = { referenceUrl: u('/'), testUrl: 'https://test.example.com' };
   assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, extraPaths: ['/de/cart'] })));
-  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: ['de/cart'] })), /extraPaths must be/);
+  assert.throws(
+    () => validateConfig(mergeConfig({ ...base, extraPaths: ['/de/cart', 'de/cart'] })),
+    { message: 'extraPaths: "de/cart" must be a path on the reference host starting with "/"' },
+  );
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: ['//other.example.com/x'] })), /extraPaths: "\/\/other\.example\.com\/x" must be/);
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: [42 as any] })), /extraPaths: 42 must be/);
+  assert.throws(
+    () => validateConfig(mergeConfig({ ...base, extraPaths: '/de/cart' as any })),
+    { message: 'extraPaths must be a list of paths on the reference host starting with "/"' },
+  );
   assert.equal('extraPaths' in mergeConfig(base), false, 'no default, so the config hash is unchanged');
 });
