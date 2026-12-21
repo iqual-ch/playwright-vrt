@@ -75,6 +75,17 @@ test('validateConfig throws for workers: 0', () => {
   assert.throws(() => validateConfig(config));
 });
 
+test('validateConfig accepts a positive integer maxUrls and rejects anything else', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.doesNotThrow(() => validateConfig(mergeConfig(base)));
+  for (const maxUrls of [1, 20, 25, 500]) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, maxUrls })));
+  }
+  for (const maxUrls of [0, -1, 2.5, '10', null]) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, maxUrls: maxUrls as any })), { message: 'maxUrls must be a positive integer' });
+  }
+});
+
 test('validateConfig throws for an out-of-range maxDiffPixelRatio', () => {
   const config = mergeConfig({
     testUrl: 'https://a.example',

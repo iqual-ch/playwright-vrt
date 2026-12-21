@@ -313,6 +313,12 @@ export function validateConfig(config: VRTConfig): void {
     }
   }
 
+  // Fractions and negatives gave different counts per strategy. The CLI
+  // ignores `--max-urls 0` or a missing value, so it keeps the config value.
+  if (config.maxUrls !== undefined && (!Number.isInteger(config.maxUrls) || config.maxUrls < 1)) {
+    throw new Error('maxUrls must be a positive integer');
+  }
+
   if (config.selection !== undefined && !isSelectionStrategy(config.selection)) {
     throw new Error(`selection must be one of: ${SELECTION_STRATEGIES.join(', ')}`);
   }
