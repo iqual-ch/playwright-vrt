@@ -2,6 +2,7 @@
 
 import { request } from 'playwright';
 import type { VRTConfig } from './config.js';
+import { resolvePaths } from './select.js';
 
 /** Result of one plain HTTP request against one host. */
 export interface HostProbe {
@@ -26,7 +27,12 @@ export interface PlanEntry {
   test?: HostProbe;
   /** Informational pre-flight findings; the URL is still tested. */
   notes?: string[];
-  /** Reason the reference cannot be captured (bot challenge); the baseline is failed with it. */
+  /** Set when the URL comes from `extraPaths` in the config. */
+  extraPath?: boolean;
+  /**
+   * Reason the reference cannot be captured (bot challenge, missing extra
+   * path); the baseline is failed with it.
+   */
   referenceBlocked?: string;
   /** Error of the failed baseline capture, per Playwright project (viewport). */
   baselineFailed?: Record<string, string>;
@@ -126,6 +132,8 @@ export function buildPlan(
   const referenceHost = new URL(config.referenceUrl).hostname;
   const testHost = new URL(config.testUrl).hostname;
   const previousByUrl = new Map((previous?.entries || []).map(e => [e.url, e]));
+  // From the config, so a cached run with reused reference probes decides the same way.
+  const extraUrls = new Set(resolvePaths(config.extraPaths || [], config.referenceUrl));
 
   const entries: PlanEntry[] = urls.map((url) => {
     const requestedPath = pathOf(url);
@@ -140,6 +148,7 @@ export function buildPlan(
       test,
       baselineFailed: prev?.baselineFailed,
     };
+    if (extraUrls.has(url)) entry.extraPath = true;
     const notes: string[] = [];
 
     // Follow an on-host redirect of the reference (e.g. "/" -> "/de") so both sides compare the same path.
@@ -154,7 +163,11 @@ export function buildPlan(
           entry.referenceBlocked = `reference blocked by a Cloudflare challenge (HTTP ${reference.status})`;
           notes.push(entry.referenceBlocked);
         } else {
-          if (reference.status >= 400) {
+          if (entry.extraPath && MISSING_STATUSES.has(reference.status)) {
+            // An extra path promises the page exists; its error page must not pass as a match.
+            entry.referenceBlocked = `extra path not found on the reference host (HTTP ${reference.status})`;
+            notes.push(entry.referenceBlocked);
+          } else if (reference.status >= 400) {
             notes.push(`reference HTTP ${reference.status}`);
           }
           const finalPath = finalRef.pathname + finalRef.search;
@@ -196,6 +209,9 @@ export function buildPlan(
     entries,
   };
 }
+
+/** Statuses that mean the page does not exist; 403, 5xx and 429 can be access rules or transient. */
+const MISSING_STATUSES = new Set([404, 410]);
 
 function firstLine(text: string): string {
   return text.split('\n')[0].trim();

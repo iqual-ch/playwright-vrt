@@ -227,9 +227,14 @@ async function preflight(
   }
   const noted = plan.entries.filter(e => e.notes && e.notes.length > 0);
   if (noted.length > 0) {
-    console.log(`\n⚠️  Pre-flight notes for ${noted.length} URL(s) (still tested; use "exclude" in the config if these are expected):`);
+    // "exclude" does not apply to extra paths, so it is only suggested for the other URLs.
+    const extra = noted.some(e => e.extraPath);
+    const hint = noted.some(e => !e.extraPath)
+      ? `still tested; use "exclude" in the config if these are expected${extra ? '; extra paths ignore it' : ''}`
+      : 'still tested';
+    console.log(`\n⚠️  Pre-flight notes for ${noted.length} URL(s) (${hint}):`);
     for (const e of noted) {
-      console.log(`   - ${e.url}: ${e.notes!.join('; ')}`);
+      console.log(`   - ${e.url}${e.extraPath ? ' (extra path)' : ''}: ${e.notes!.join('; ')}`);
     }
   } else {
     console.log(`✓ All ${plan.entries.length} URLs answer with the same status on both hosts`);
