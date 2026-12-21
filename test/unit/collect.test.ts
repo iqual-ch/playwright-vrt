@@ -27,7 +27,8 @@ async function sitemapHost(paths: string[]): Promise<{ origin: string; close: ()
 }
 
 test('collectURLs: extra paths ignore include/exclude, come first and count once', async (t) => {
-  const host = await sitemapHost(['/de/news', '/de/news/a', '/de/private/x', '/fr/news', '/de/news', '/de/jobs/b']);
+  // The sitemap lists /de/news/ with a trailing slash, the extra path without: still the same page.
+  const host = await sitemapHost(['/de/news/', '/de/news/a', '/de/private/x', '/fr/news', '/de/news/', '/de/jobs/b']);
   t.after(() => host.close());
   const result = await collectURLs(mergeConfig({
     referenceUrl: host.origin,
@@ -43,6 +44,22 @@ test('collectURLs: extra paths ignore include/exclude, come first and count once
   assert.deepEqual(result.urls, ['/de/private/cart', '/fr/contact', '/de/news', '/de/news/a', '/de/jobs/b'].map(url));
   assert.equal(result.source, 'sitemap');
   assert.equal(result.total, 6, 'source URLs before include/exclude and before duplicates are removed');
-  assert.equal(result.filtered, 5, '/de/news is an extra path and a sitemap URL, so it counts once');
+  assert.equal(result.filtered, 5, '/de/news is an extra path and, as /de/news/, a sitemap URL, so it counts once');
   assert.deepEqual(result.sections[0], { section: '(extra paths)', total: 3, picked: 3 });
+});
+
+test('collectURLs: warns when extra paths fill maxUrls', async (t) => {
+  const host = await sitemapHost(['/de', '/de/news', '/de/news/a']);
+  t.after(() => host.close());
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  const result = await collectURLs(mergeConfig({
+    referenceUrl: host.origin,
+    testUrl: 'https://test.example.com',
+    maxUrls: 2,
+    extraPaths: ['/de/cart', '/de/checkout'],
+  }));
+
+  assert.deepEqual(result.urls, ['/de/cart', '/de/checkout'].map(p => `${host.origin}${p}`));
+  assert.equal(warn.mock.callCount(), 1);
+  assert.match(String(warn.mock.calls[0].arguments[0]), /extraPaths \(2\) fill maxUrls \(2\)/);
 });
