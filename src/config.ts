@@ -11,8 +11,8 @@ export interface VRTConfig {
   maxUrls?: number;
   /** How maxUrls URLs are picked from the filtered sitemap. */
   selection?: SelectionStrategy;
-  /** Paths always tested (ignoring include/exclude); they count against maxUrls. */
-  paths?: string[];
+  /** Paths always tested in addition to the sitemap (ignoring include/exclude); they count against maxUrls. */
+  extraPaths?: string[];
   exclude?: string[];
   include?: string[];
   crawlOptions?: {
@@ -317,9 +317,9 @@ export function validateConfig(config: VRTConfig): void {
     throw new Error(`selection must be one of: ${SELECTION_STRATEGIES.join(', ')}`);
   }
 
-  if (config.paths !== undefined) {
+  if (config.extraPaths !== undefined) {
     const referenceOrigin = new URL(config.referenceUrl).origin;
-    if (!Array.isArray(config.paths) || config.paths.some(p => {
+    if (!Array.isArray(config.extraPaths) || config.extraPaths.some(p => {
       if (typeof p !== 'string' || !p.startsWith('/')) return true;
       try {
         return new URL(p, config.referenceUrl).origin !== referenceOrigin;
@@ -327,7 +327,7 @@ export function validateConfig(config: VRTConfig): void {
         return true;
       }
     })) {
-      throw new Error('paths must be a list of paths on the reference host starting with "/"');
+      throw new Error('extraPaths must be a list of paths on the reference host starting with "/"');
     }
   }
 
