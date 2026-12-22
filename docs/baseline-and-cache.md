@@ -19,6 +19,12 @@ The first run collects the URLs, creates the baseline from the reference host, s
 
 `playwright-snapshots/.cache-hash.json` holds the CLI version, the hash of the config, the hash of the shipped test file `tests/vrt.spec.js` and a timestamp.
 
+## Complete baseline
+
+A baseline is complete when every URL was captured in every viewport. The run then writes `playwright-snapshots/baseline-complete.json` with the time, the CLI version and the number of tests (URLs × viewports).
+
+The file is removed when a run starts to capture a new baseline, or when the number of tests no longer matches. A run with `--project` never writes it, because it captures one viewport only.
+
 ## When the cache is reused
 
 Each run compares `.cache-hash.json` with the current CLI version, config and test file. If they match, the cache is valid: the run reuses the URLs and the baseline and takes screenshots of the test host only. If they do not match, the URLs and the baseline are regenerated.
@@ -48,4 +54,4 @@ This regenerates both the URLs and the baseline from the reference host, whether
 
 ## Caching in CI
 
-Keep `playwright-snapshots/` between runs, separately for each operating system, so that later runs reuse the URLs and the baseline instead of loading every page on the reference host again. Keep `playwright-report/` as an artifact of each run, also when it fails. The GitHub Action does both; see [Baseline cache](github-action.md#baseline-cache).
+Keep `playwright-snapshots/` between runs, separately for each operating system, so that later runs reuse the URLs and the baseline instead of loading every page on the reference host again. Keep `playwright-report/` as an artifact of each run, also when it fails. Save `playwright-snapshots/` only when it holds `baseline-complete.json`: with an incomplete baseline every later run fails on the missing URLs. The GitHub Action does this, except that jobs on different operating systems need their own `cache-key`; see [Baseline cache](github-action.md#baseline-cache).

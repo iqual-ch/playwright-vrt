@@ -61,9 +61,11 @@ Each new `testUrl` gives a new cache key and a new baseline; see [When the cache
 
 ## Baseline cache
 
-With `cache: true` the action restores `playwright-snapshots/` in the working directory before the run and saves it at the end of the job. The key is `vrt-baseline-<cache-key>-<CLI version>-<hash of the config file>`. The CLI version is the latest one on npm.
+With `cache: true` the action restores `playwright-snapshots/` in the working directory before the run and saves it after the run. The key is `vrt-baseline-<cache-key>-<CLI version>-<hash of the config file>`. The CLI version is the latest one on npm.
 
-The cache is restored on an exact key match only and saved only when the job succeeds and no cache with that key exists yet, so the first successful baseline for a key is kept until the config file, the CLI version or `cache-key` changes. A run that fails saves nothing; if no cache exists for the key yet, the next run creates the baseline again.
+The cache is restored on an exact key match only. It is saved when no cache was restored and the run captured a [complete baseline](baseline-and-cache.md#complete-baseline), also when the comparison then fails. "Re-run failed jobs" therefore compares against the same baseline. The first complete baseline for a key is kept until the config file, the CLI version or `cache-key` changes.
+
+An incomplete baseline is not saved, and a cancelled run saves nothing. The next run then creates the baseline again. A CLI of version 0.8.1 or older does not mark a complete baseline, so nothing is saved with it.
 
 A restored cache is used only if the CLI finds it valid; see [When the cache is reused](baseline-and-cache.md#when-the-cache-is-reused).
 
@@ -73,7 +75,7 @@ The key does not contain the operating system of the runner, and a baseline is o
 
 The action cannot pass `--update-baseline`. To create a new baseline from the reference host, do one of these:
 
-- Change `cache-key`, for example from `default` to `v2`. The next run finds no cache and creates the baseline again.
+- Change `cache-key`, for example from `default` to `v2`. The next run finds no cache and creates the baseline again. The key can also hold a value that changes by itself, such as the commit SHA, or an input of a `workflow_dispatch` run.
 - Delete the cache whose key starts with `vrt-baseline-` in the repository's Actions caches, in the web interface or with `gh cache delete`.
 
 A change of the config file or a new CLI release also leads to a new baseline.
