@@ -459,6 +459,46 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
   ws.passed();
 });
 
+test('R: when the Playwright process of the test phase dies without results the CLI exits 2', { timeout: TEST_TIMEOUT }, async (t) => {
+  // The test host differs, so stale results from the baseline phase would report a false pass.
+  const reference = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS });
+  const site = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS, overrides: { '/de/about': 'about-changed.html' } });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin);
+  const ws = keepOnFailure(t, cwd);
+
+  // The runner spawns Playwright as "node" from PATH. This shim kills the test phase like an
+  // out-of-memory kill, before any reporter runs, and passes everything else to the real node.
+  const bin = path.join(cwd, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'node'), [
+    '#!/bin/sh',
+    'if [ "$VRT_PHASE" = "test" ]; then echo "shim: test phase killed" >&2; exit 137; fi',
+    `exec "${process.execPath}" "$@"`,
+    '',
+  ].join('\n'), { mode: 0o755 });
+
+  // A non-default output directory: the guard must look where Playwright writes.
+  const run = await runCli(cwd, {
+    env: { PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    args: ['--output', 'custom-report'],
+  });
+  const output = run.stdout + run.stderr;
+  assert.equal(run.code, 2, describeRun('run', run, cwd));
+  assert.match(run.stderr, /shim: test phase killed/, describeRun('run', run, cwd));
+  assert.ok(output.includes('Playwright ended with exit code 137 without results in the test phase.'), describeRun('run', run, cwd));
+  assert.doesNotMatch(output, /All visual tests passed/, describeRun('run', run, cwd));
+
+  // The baseline phase ran on the real node and passed the guard.
+  assert.match(run.stdout, /Baseline created/, describeRun('run', run, cwd));
+  assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 3);
+  // Its results.json was removed before the test phase, and no summary is written for an aborted run.
+  assert.ok(!fs.existsSync(path.join(cwd, 'custom-report', 'results.json')), 'stale results.json removed');
+  assert.ok(!fs.existsSync(path.join(cwd, 'custom-report', 'summary.json')), 'no summary for an aborted run');
+
+  ws.passed();
+});
+
 // --- helpers -------------------------------------------------------------------------
 
 function makeWorkspace(referenceUrl, testUrl, config = {}) {
@@ -480,13 +520,17 @@ function keepOnFailure(t, cwd) {
   return { passed: () => { passed = true; } };
 }
 
-function runCli(cwd) {
+/**
+ * @param {string} cwd
+ * @param {{ env?: Record<string, string>, args?: string[] }} [options] extra environment variables and CLI arguments
+ */
+function runCli(cwd, options = {}) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env };
+    const env = { ...process.env, ...options.env };
     // Do not leak the node:test context into the CLI's child processes. CI is passed through unchanged.
     delete env.NODE_TEST_CONTEXT;
 
-    const proc = spawn(process.execPath, [CLI, 'run', '--config', 'playwright-vrt.config.json', '--skip-install'], {
+    const proc = spawn(process.execPath, [CLI, 'run', '--config', 'playwright-vrt.config.json', '--skip-install', ...(options.args || [])], {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

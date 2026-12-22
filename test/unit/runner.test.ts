@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parsePlaywrightResults } from '../../src/runner.js';
+import { parsePlaywrightResults, readPhaseResults } from '../../src/runner.js';
 
 function writeResults(outputDir: string, report: any): void {
   fs.writeFileSync(path.join(outputDir, 'results.json'), JSON.stringify(report), 'utf-8');
@@ -123,4 +123,80 @@ test('parsePlaywrightResults reports the differing pixel count or the size misma
   const outcomes = parsePlaywrightResults(outputDir);
   assert.equal(outcomes.find(o => o.url === 'https://x/pixels')?.message, '4200 pixels differ (ratio 0.01)');
   assert.equal(outcomes.find(o => o.url === 'https://x/size')?.message, 'Expected an image 1920px by 5000px, received 1920px by 5100px. 12 pixels differ (ratio 0.01)');
+});
+
+function spec(url: string, status: string, results: any[] = [{ status: 'passed' }]) {
+  return { title: `VRT: ${url}`, tests: [{ projectName: 'desktop', status, results }] };
+}
+
+const failed = [{ status: 'failed', error: { message: 'Screenshot comparison failed' } }];
+
+test('readPhaseResults fails when results.json is missing', () => {
+  assert.throws(
+    () => readPhaseResults(tmpDir(), 'test', 137),
+    { message: 'Playwright ended with exit code 137 without results in the test phase.' },
+  );
+});
+
+test('readPhaseResults fails when results.json cannot be parsed', () => {
+  const outputDir = tmpDir();
+  fs.writeFileSync(path.join(outputDir, 'results.json'), '{"suites": [', 'utf-8');
+  assert.throws(
+    () => readPhaseResults(outputDir, 'baseline', 1),
+    { message: 'Playwright ended with exit code 1 without results in the baseline phase.' },
+  );
+});
+
+test('readPhaseResults fails on zero outcomes, also with exit code 0', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [], errors: [] });
+  assert.throws(() => readPhaseResults(outputDir, 'baseline', 0), /exit code 0 without results in the baseline phase/);
+  assert.throws(() => readPhaseResults(outputDir, 'test', 0), /exit code 0 without results in the test phase/);
+});
+
+test('readPhaseResults accepts a baseline phase with failed captures and a non-zero exit code', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'unexpected', failed)] }] });
+  assert.equal(readPhaseResults(outputDir, 'baseline', 1).length, 2);
+});
+
+test('readPhaseResults accepts a baseline phase in which every capture failed', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'unexpected', failed)] }] });
+  assert.deepEqual(readPhaseResults(outputDir, 'baseline', 1).map(o => o.status), ['failed']);
+});
+
+test('readPhaseResults accepts a test phase whose failures explain its exit code', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'unexpected', failed)] }] });
+  assert.equal(readPhaseResults(outputDir, 'test', 1).length, 2);
+});
+
+test('readPhaseResults accepts a passing test phase, flaky tests included', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'flaky', [failed[0], { status: 'passed' }])] }],
+  });
+  assert.deepEqual(readPhaseResults(outputDir, 'test', 0).map(o => o.status), ['passed', 'flaky']);
+});
+
+test('readPhaseResults fails a test phase with a non-zero exit code and no failed outcome', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'flaky')] }] });
+  assert.throws(
+    () => readPhaseResults(outputDir, 'test', 1),
+    { message: 'Playwright ended with exit code 1 in the test phase although no test failed: see the log above.' },
+  );
+});
+
+test('readPhaseResults names the error Playwright reported outside a test', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{ specs: [spec('https://x/a', 'expected')] }],
+    errors: [{ message: '\u001b[31mError: worker teardown timed out.\u001b[39m\n    at stack line' }],
+  });
+  assert.throws(
+    () => readPhaseResults(outputDir, 'test', 1),
+    { message: 'Playwright ended with exit code 1 in the test phase although no test failed: worker teardown timed out.' },
+  );
 });

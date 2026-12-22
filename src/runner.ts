@@ -3,6 +3,7 @@
 import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 import { fileURLToPath } from 'url';
 import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
@@ -11,6 +12,9 @@ import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+/** Playwright's JSON report in the output directory; the json reporter in playwright.config.js writes it. */
+const RESULTS_FILE = 'results.json';
 
 /** Reference host: parallel. */
 const REFERENCE_PROBE = { timeout: 60_000, concurrency: 4 };
@@ -123,7 +127,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
     }
     writePlan(planPath, plan);
 
-    await runPlaywright({
+    const baselineExitCode = await runPlaywright({
       configPath: playwrightConfigPath,
       baseURL: config.referenceUrl,
       vrtConfig: config,
@@ -134,7 +138,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
       headed,
     });
 
-    const baselineOutcomes = parsePlaywrightResults(outputDir);
+    const baselineOutcomes = readPhaseResults(outputDir, 'baseline', baselineExitCode);
     let failedBaselines = 0;
     for (const outcome of baselineOutcomes) {
       if (outcome.status !== 'failed') continue;
@@ -177,7 +181,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
     headed,
   });
 
-  const results = summarize(parsePlaywrightResults(outputDir), plan);
+  const results = summarize(readPhaseResults(outputDir, 'test', exitCode), plan);
   results.exitCode = exitCode;
 
   writeSummary(outputDir, config, results, plan, readSelection(path.join(snapshotDir, 'selection.json')));
@@ -268,6 +272,9 @@ interface PlaywrightRunOptions {
 }
 
 async function runPlaywright(options: PlaywrightRunOptions): Promise<number> {
+  // A results.json left by an earlier phase or run must not stand in for this one.
+  fs.rmSync(path.join(options.outputDir, RESULTS_FILE), { force: true });
+
   return new Promise((resolve, reject) => {
     const cliPath = resolvePlaywrightCli();
     const args = [
@@ -307,8 +314,8 @@ async function runPlaywright(options: PlaywrightRunOptions): Promise<number> {
       });
     }
 
-    proc.on('close', (code) => {
-      resolve(code || 0);
+    proc.on('close', (code, signal) => {
+      resolve(code ?? signalExitCode(signal));
     });
 
     proc.on('error', (error) => {
@@ -317,9 +324,51 @@ async function runPlaywright(options: PlaywrightRunOptions): Promise<number> {
   });
 }
 
-/** Read Playwright's JSON report and return one outcome per (URL, project). */
+/** Exit code of a process killed by a signal, as a shell reports it (SIGKILL gives 137). */
+function signalExitCode(signal: NodeJS.Signals | null): number {
+  const number = signal ? os.constants.signals[signal] : undefined;
+  return number ? 128 + number : 0;
+}
+
+/**
+ * Outcomes of a Playwright phase. Throws when Playwright ended without
+ * results, for example because it was killed before its reporters ran.
+ */
+export function readPhaseResults(outputDir: string, phase: 'baseline' | 'test', exitCode: number): TestOutcome[] {
+  const outcomes = parsePlaywrightResults(outputDir);
+  if (outcomes.length === 0) {
+    throw new Error(`Playwright ended with exit code ${exitCode} without results in the ${phase} phase.`);
+  }
+  if (phase === 'test' && exitCode !== 0 && !explainsFailure(outcomes)) {
+    throw new Error(`Playwright ended with exit code ${exitCode} in the test phase although no test failed: ${reportError(outputDir) ?? 'see the log above'}.`);
+  }
+  return outcomes;
+}
+
+/** First line of the first error Playwright reported outside a test, such as a failed teardown. */
+function reportError(outputDir: string): string | undefined {
+  try {
+    const message = JSON.parse(fs.readFileSync(path.join(outputDir, RESULTS_FILE), 'utf-8')).errors?.[0]?.message;
+    return typeof message === 'string' ? firstLine(stripAnsi(message)).replace(/^Error: /, '').replace(/\.$/, '') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the outcomes account for a non-zero exit code of the test phase.
+ * In the baseline phase failed captures are expected and the exit code is not checked.
+ */
+function explainsFailure(outcomes: TestOutcome[]): boolean {
+  return outcomes.some(o => o.status === 'failed');
+}
+
+/**
+ * Read Playwright's JSON report and return one outcome per (URL, project);
+ * none when the file is missing or cannot be parsed.
+ */
 export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
-  const resultsPath = path.join(outputDir, 'results.json');
+  const resultsPath = path.join(outputDir, RESULTS_FILE);
   const outcomes: TestOutcome[] = [];
 
   let report: any;
