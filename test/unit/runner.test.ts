@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, describeFailure, failureBudget, invalidResults, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, invalidResults, keepReferenceRecords, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -631,4 +631,46 @@ test('writeSummary lists the captures that ended at the cap, and summary.json ha
   const none = tmpDir();
   writeSummary(none, config, summarize([r.outcomes[0], r.outcomes[3]], plan([])), plan([]), { source: 'captured', complete: true });
   assert.doesNotMatch(fs.readFileSync(path.join(none, 'summary.md'), 'utf-8'), /Capped captures/);
+});
+
+const RECORD = { broken: ['image 404 /a.png'], brokenTotal: 1, jsErrors: ['boom'], jsErrorsTotal: 1 };
+
+test('parsePlaywrightResults reads the broken resources and JS errors of the last attempt', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{
+      specs: [
+        spec('https://x/a', 'flaky', [
+          { status: 'failed', attachments: [captureAttachment({ ...RECORD, broken: ['script 404 /old.js'] })] },
+          { status: 'passed', attachments: [captureAttachment({ pageHeight: 2400, capturedHeight: 2400, ...RECORD })] },
+        ]),
+        spec('https://x/b', 'expected', [{ status: 'passed', attachments: [captureAttachment({ pageHeight: 2400, capturedHeight: 2400 })] }]),
+        spec('https://x/c', 'expected', [{ status: 'passed', attachments: [captureAttachment({ ...RECORD, broken: [404] })] }]),
+      ],
+    }],
+  });
+  const outcomes = parsePlaywrightResults(outputDir);
+  assert.deepEqual(outcomes.map(o => o.record), [RECORD, undefined, undefined]);
+  assert.deepEqual(outcomes[0].capture, { pageHeight: 2400, capturedHeight: 2400 });
+});
+
+test('keepReferenceRecords keeps the record of every captured baseline per viewport', () => {
+  const p = plan([{ url: 'https://x/a', path: '/a' }, { url: 'https://x/b', path: '/b' }]);
+  keepReferenceRecords(p, [
+    { url: 'https://x/a', project: 'desktop', status: 'passed', record: RECORD },
+    { url: 'https://x/a', project: 'mobile', status: 'flaky', record: { ...RECORD, jsErrors: [] } },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', record: RECORD },
+    { url: 'https://x/b', project: 'mobile', status: 'passed' },
+  ]);
+  assert.deepEqual(p.entries[0].referenceCapture, { desktop: RECORD, mobile: { ...RECORD, jsErrors: [] } });
+  assert.equal(p.entries[1].referenceCapture, undefined);
+});
+
+test('writeSummary leaves the capture records out of summary.json', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([{ url: 'https://x/a', project: 'desktop', status: 'passed', record: RECORD }], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const json = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8'));
+  assert.deepEqual(json.outcomes, [{ url: 'https://x/a', project: 'desktop', status: 'passed' }]);
 });

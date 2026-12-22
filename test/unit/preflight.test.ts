@@ -63,7 +63,7 @@ test('reference 200 and test 500 adds only the test HTTP note, not a mismatch no
   assert.deepEqual(plan.entries[0].notes, ['test HTTP 500']);
 });
 
-test('with no probes given, previous plan entries fill reference, test and baselineFailed', () => {
+test('with no probes given, previous plan entries fill reference, test, baselineFailed and referenceCapture', () => {
   const url = 'https://ref.example/a';
   const previous: Plan = {
     generatedAt: new Date().toISOString(),
@@ -75,12 +75,14 @@ test('with no probes given, previous plan entries fill reference, test and basel
       reference: probe({ status: 200, finalUrl: 'https://ref.example/a' }),
       test: probe({ status: 200, finalUrl: 'https://test.example/a' }),
       baselineFailed: { desktop: 'boom' },
+      referenceCapture: { mobile: { broken: ['image 404 /a.png'], brokenTotal: 1, jsErrors: [], jsErrorsTotal: 0 } },
     }],
   };
   const plan = buildPlan([url], config, undefined, undefined, previous);
   assert.equal(plan.entries[0].reference?.status, 200);
   assert.equal(plan.entries[0].test?.status, 200);
   assert.deepEqual(plan.entries[0].baselineFailed, { desktop: 'boom' });
+  assert.deepEqual(plan.entries[0].referenceCapture, previous.entries[0].referenceCapture);
 });
 
 test('a Cloudflare challenge on the reference adds a note and marks the entry as blocked', () => {

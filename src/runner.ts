@@ -7,7 +7,7 @@ import * as os from 'os';
 import { fileURLToPath } from 'url';
 import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
-import { buildPlan, pathOf, probeHost, REFERENCE_UNAVAILABLE, type HostProbe, type Plan, type PlanEntry } from './preflight.js';
+import { buildPlan, pathOf, probeHost, REFERENCE_UNAVAILABLE, type CaptureRecord, type HostProbe, type Plan, type PlanEntry } from './preflight.js';
 import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat, type SelectionStrategy } from './select.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -64,6 +64,8 @@ export interface TestOutcome {
   noBaselineKind?: NoBaselineKind;
   /** What the last attempt captured, from its "vrt-capture" attachment. */
   capture?: CaptureInfo;
+  /** Broken resources and JS errors of the last attempt; not written to summary.json. */
+  record?: CaptureRecord;
 }
 
 export interface CaptureInfo {
@@ -234,6 +236,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
       });
       baselineOutcomes = readPhaseResults(outputDir, 'baseline', baselineExitCode);
       recordBaselineFailures(plan, baselineOutcomes);
+      keepReferenceRecords(plan, baselineOutcomes);
       writePlan(planPath, plan);
     }
 
@@ -350,13 +353,14 @@ async function preflight(
 }
 
 /**
- * Clears the baseline failures of an earlier capture. A reference that
+ * Clears the baseline failures and reference records of an earlier capture. A reference that
  * pre-flight found blocked gets its reason in every viewport, so that the
  * baseline phase skips it instead of loading it.
  */
 function resetBaselineFailures(plan: Plan, projects: string[]): void {
   for (const entry of plan.entries) {
     delete entry.baselineFailed;
+    delete entry.referenceCapture;
     if (entry.referenceBlocked) {
       entry.baselineFailed = Object.fromEntries(projects.map(p => [p, entry.referenceBlocked!]));
     }
@@ -626,6 +630,19 @@ export function recordBaselineFailures(plan: Plan, outcomes: TestOutcome[]): Tes
 }
 
 /**
+ * Keeps in the plan the broken resources and JS errors of every reference
+ * capture that became a baseline, so that a run with a cached baseline can
+ * tell what occurs on the test host only.
+ */
+export function keepReferenceRecords(plan: Plan, outcomes: TestOutcome[]): void {
+  for (const outcome of outcomes) {
+    if ((outcome.status !== 'passed' && outcome.status !== 'flaky') || !outcome.record) continue;
+    const entry = plan.entries.find(e => e.url === outcome.url);
+    if (entry) entry.referenceCapture = { ...entry.referenceCapture, [outcome.project]: outcome.record };
+  }
+}
+
+/**
  * Outcomes of a Playwright phase. Throws when Playwright ended without
  * results, for example because it was killed before its reporters ran.
  */
@@ -718,6 +735,8 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
         const outcome: TestOutcome = failure ? { url, project, status, message: failure.text, reason: failure.reason } : { url, project, status };
         const capture = captureOf(last);
         if (capture) outcome.capture = capture;
+        const record = recordOf(last);
+        if (record) outcome.record = record;
         outcomes.push(outcome);
       }
     }
@@ -736,16 +755,34 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
 /** Attachment of tests/vrt.spec.js with what an attempt captured; its body is base64 in results.json. */
 const CAPTURE_ATTACHMENT = 'vrt-capture';
 
-/** The capture record of a Playwright test result, if it has a valid one. */
-function captureOf(result: any): CaptureInfo | undefined {
+/** The "vrt-capture" attachment of a Playwright test result, parsed, if it has one. */
+function captureAttachment(result: any): any {
   const attachment = (result?.attachments || []).find((a: any) => a?.name === CAPTURE_ATTACHMENT && typeof a.body === 'string');
   if (!attachment) return undefined;
   try {
-    const { pageHeight, capturedHeight } = JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf-8'));
-    return Number.isFinite(pageHeight) && Number.isFinite(capturedHeight) ? { pageHeight, capturedHeight } : undefined;
+    return JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf-8'));
   } catch {
     return undefined;
   }
+}
+
+/** The page and capture height of a Playwright test result, if it has valid ones. */
+function captureOf(result: any): CaptureInfo | undefined {
+  const { pageHeight, capturedHeight } = captureAttachment(result) ?? {};
+  return Number.isFinite(pageHeight) && Number.isFinite(capturedHeight) ? { pageHeight, capturedHeight } : undefined;
+}
+
+/** The broken resources and JS errors of a Playwright test result, if it has a valid record. */
+function recordOf(result: any): CaptureRecord | undefined {
+  const { broken, brokenTotal, jsErrors, jsErrorsTotal } = captureAttachment(result) ?? {};
+  const record = { broken, brokenTotal, jsErrors, jsErrorsTotal };
+  return isCaptureRecord(record) ? record : undefined;
+}
+
+/** Whether a value read from an attachment or from plan.json has the shape of a capture record. */
+function isCaptureRecord(value: any): value is CaptureRecord {
+  const strings = (list: unknown) => Array.isArray(list) && list.every(item => typeof item === 'string');
+  return strings(value?.broken) && strings(value?.jsErrors) && Number.isFinite(value?.brokenTotal) && Number.isFinite(value?.jsErrorsTotal);
 }
 
 /** Whether the capture ended at the cap, above the bottom of the page. */
@@ -985,7 +1022,7 @@ export function writeSummary(
     stoppedEarly: results.stoppedEarly,
     invalid: results.invalid,
     baseline: { source: baseline.source, complete: baseline.complete, createdAt: baseline.createdAt },
-    outcomes: results.outcomes,
+    outcomes: results.outcomes.map(({ record, ...outcome }) => outcome),
     preflightNotes: noted.map(e => ({ url: e.url, notes: e.notes })),
     selection,
   }, null, 2), 'utf-8');

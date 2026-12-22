@@ -39,6 +39,19 @@ export interface PlanEntry {
   referenceBlocked?: string;
   /** Error of the failed baseline capture, per Playwright project (viewport). */
   baselineFailed?: Record<string, string>;
+  /** Broken resources and JS errors of the reference capture, per Playwright project (viewport). */
+  referenceCapture?: Record<string, CaptureRecord>;
+}
+
+/** Broken resources and JS errors of one capture, as tests/capture.js records them. */
+export interface CaptureRecord {
+  /** "<resourceType> <status> <pathname>", sorted, at most 100. */
+  broken: string[];
+  /** Distinct broken resources before the cut. */
+  brokenTotal: number;
+  /** First lines, digits as "#", sorted, at most 20. */
+  jsErrors: string[];
+  jsErrorsTotal: number;
 }
 
 export interface Plan {
@@ -150,6 +163,7 @@ export function buildPlan(
       reference,
       test,
       baselineFailed: prev?.baselineFailed,
+      referenceCapture: prev?.referenceCapture,
     };
     if (extraUrls.has(url)) entry.extraPath = true;
     const notes: string[] = [];
