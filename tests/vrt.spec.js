@@ -3,6 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hostPatternToRegExp, hostPatternToUrlPatterns } from './host-pattern.js';
+import { REFERENCE_UNAVAILABLE, unavailableReason } from './capture.js';
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -108,7 +109,8 @@ for (const entry of entries) {
     }
 
     // Wait for `load`, then give the network a bounded chance to settle; `networkidle` alone can hang on polling widgets.
-    await page.goto(entry.path, { waitUntil: 'load', timeout: GOTO_TIMEOUT });
+    if (phase === 'baseline') await gotoReference(page, entry.path);
+    else await page.goto(entry.path, { waitUntil: 'load', timeout: GOTO_TIMEOUT });
     await page.waitForLoadState('networkidle', { timeout: NETWORK_IDLE_TIMEOUT }).catch(() => undefined);
 
     if (hideSelectors.length > 0) {
@@ -143,6 +145,19 @@ for (const entry of entries) {
       await expect(page).toHaveScreenshot(screenshotOptions);
     }
   });
+}
+
+// An error page or a failed navigation of the reference must not become the baseline.
+async function gotoReference(page, path) {
+  let response;
+  try {
+    response = await page.goto(path, { waitUntil: 'load', timeout: GOTO_TIMEOUT });
+  } catch (error) {
+    // The whole message keeps Playwright's call log in the report; the summary takes its first line.
+    throw new Error(REFERENCE_UNAVAILABLE + String(error && error.message).trim());
+  }
+  const reason = response ? unavailableReason(response.status(), response.headers()) : undefined;
+  if (reason) throw new Error(REFERENCE_UNAVAILABLE + reason);
 }
 
 // Start lazy images and scroll through the page so scroll-triggered reveals fire, then wait for images and fonts.

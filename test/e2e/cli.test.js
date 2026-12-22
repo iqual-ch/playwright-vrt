@@ -189,6 +189,9 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   assert.ok(pngs.every((p) => !p.includes('contact')), `no golden for the broken URL: ${JSON.stringify(pngs)}`);
 
   assert.match(run.stdout, /baseline screenshot\(s\) could not be captured/, describeRun('run', run, cwd));
+  // The summary takes the first line; the Playwright output keeps the call log of the navigation.
+  assert.ok(!outcome.noBaseline.includes('\n'), JSON.stringify(outcome));
+  assert.ok(run.stdout.includes(`navigating to "${brokenUrl}"`), `the call log of the failed navigation\n${describeRun('run', run, cwd)}`);
 
   assertNoMarker(cwd);
   assert.ok(summaryMd.split('\n').includes('Baseline: captured in this run, incomplete (1 without a baseline)'), `summary.md:\n${summaryMd}`);
@@ -558,6 +561,37 @@ test('S: the test phase stops once 30 % of the URLs failed and reports the rest 
   // The browser loaded three URLs on the test host and no other.
   const loaded = new Set(site.requests.filter((r) => r.headers['sec-fetch-dest'] === 'document').map((r) => r.path));
   assert.equal(loaded.size, 3, `document requests on the test host: ${JSON.stringify([...loaded])}`);
+
+  ws.passed();
+});
+
+test('U: a reference URL that answers 503 to the browser gets no baseline and is not compared', { timeout: TEST_TIMEOUT }, async (t) => {
+  // Pre-flight gets the page, so only the browser's own check can catch the error page.
+  const reference = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS, statuses: { '/de/about': 503 }, browserOnly: true });
+  const site = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin);
+  const ws = keepOnFailure(t, cwd);
+  const unavailableUrl = `${reference.origin}/de/about`;
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+  assert.ok(reference.requests.some((r) => r.path === '/de/about' && r.headers['sec-fetch-dest'] === 'document'), 'the browser loaded the URL on the reference host');
+
+  const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
+  assert.equal(pngs.length, SITEMAP.length - 1, `the error page is no baseline: ${JSON.stringify(pngs)}`);
+  assert.ok(pngs.every((p) => !p.includes('about')), `no golden for the unavailable URL: ${JSON.stringify(pngs)}`);
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary.passed, 2, describeRun('run', run, cwd));
+  assert.equal(summary.failed, 1, describeRun('run', run, cwd));
+  const outcome = summary.outcomes.find((o) => o.url === unavailableUrl);
+  assert.equal(outcome?.status, 'failed', JSON.stringify(summary.outcomes));
+  assert.equal(outcome.noBaseline, 'reference unavailable: HTTP 503', JSON.stringify(outcome));
+
+  const testLoads = site.requests.filter((r) => r.path === '/de/about' && r.headers['sec-fetch-dest'] === 'document');
+  assert.equal(testLoads.length, 0, `the test host never loads the URL without a baseline\n${describeRun('run', run, cwd)}`);
+  assertNoMarker(cwd);
 
   ws.passed();
 });
