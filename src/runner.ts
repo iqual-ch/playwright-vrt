@@ -418,18 +418,20 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
   return outcomes;
 }
 
-function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
+export function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
   const results: TestResults = { passed: 0, failed: 0, flaky: 0, skipped: 0, total: outcomes.length, exitCode: 0, outcomes };
   const byUrl = new Map(plan.entries.map(e => [e.url, e]));
   for (const o of outcomes) {
+    // The test phase skips a URL without a baseline; it fails whatever Playwright reported.
+    const reason = byUrl.get(o.url)?.baselineFailed?.[o.project];
+    if (reason) {
+      o.status = 'failed';
+      o.noBaseline = reason;
+    }
     if (o.status === 'passed') results.passed++;
     else if (o.status === 'flaky') { results.passed++; results.flaky++; }
     else if (o.status === 'skipped') results.skipped++;
-    else {
-      results.failed++;
-      const reason = byUrl.get(o.url)?.baselineFailed?.[o.project];
-      if (reason) o.noBaseline = reason;
-    }
+    else results.failed++;
   }
   return results;
 }

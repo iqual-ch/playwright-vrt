@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parsePlaywrightResults, readPhaseResults } from '../../src/runner.js';
+import { parsePlaywrightResults, readPhaseResults, summarize } from '../../src/runner.js';
+import type { Plan } from '../../src/preflight.js';
 
 function writeResults(outputDir: string, report: any): void {
   fs.writeFileSync(path.join(outputDir, 'results.json'), JSON.stringify(report), 'utf-8');
@@ -199,4 +200,38 @@ test('readPhaseResults names the error Playwright reported outside a test', () =
     () => readPhaseResults(outputDir, 'test', 1),
     { message: 'Playwright ended with exit code 1 in the test phase although no test failed: worker teardown timed out.' },
   );
+});
+
+function plan(entries: Plan['entries']): Plan {
+  return { generatedAt: '', referenceUrl: 'https://x', testUrl: 'https://y', entries };
+}
+
+test('summarize fails a URL skipped for a missing baseline, with the reason from plan.json', () => {
+  const outputDir = tmpDir();
+  const explicitSkip = [{ status: 'skipped', annotations: [{ type: 'skip', description: 'no baseline: timeout' }] }];
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'skipped', explicitSkip)] }] });
+
+  const results = summarize(parsePlaywrightResults(outputDir), plan([
+    { url: 'https://x/a', path: '/a' },
+    { url: 'https://x/b', path: '/b', baselineFailed: { desktop: 'timeout' } },
+  ]));
+
+  assert.equal(results.passed, 1);
+  assert.equal(results.failed, 1);
+  assert.equal(results.skipped, 0);
+  const outcome = results.outcomes.find(o => o.url === 'https://x/b');
+  assert.equal(outcome?.status, 'failed');
+  assert.equal(outcome?.noBaseline, 'timeout');
+});
+
+test('summarize keeps a failed baseline per project', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected')] }] });
+
+  const results = summarize(parsePlaywrightResults(outputDir), plan([
+    { url: 'https://x/a', path: '/a', baselineFailed: { mobile: 'timeout' } },
+  ]));
+
+  assert.equal(results.passed, 1);
+  assert.equal(results.outcomes[0].noBaseline, undefined);
 });

@@ -167,7 +167,10 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   assert.ok(outcome, `outcome for ${brokenUrl}: ${JSON.stringify(summary.outcomes)}`);
   assert.equal(outcome.status, 'failed');
   assert.ok(outcome.noBaseline, `outcome carries noBaseline: ${JSON.stringify(outcome)}`);
-  assert.match(outcome.message || '', /snapshot doesn't exist/i, `test phase fails on the missing snapshot: ${JSON.stringify(outcome)}`);
+
+  // The test phase skips the URL without a baseline instead of capturing it.
+  const testLoads = site.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document');
+  assert.equal(testLoads.length, 0, `the test host never loads the URL without a baseline in the browser\n${describeRun('run', run, cwd)}`);
 
   // The test phase runs with updateSnapshots 'none': no golden is written for the URL without a baseline.
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
