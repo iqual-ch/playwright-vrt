@@ -63,3 +63,29 @@ test('collectURLs: warns when extra paths fill maxUrls', async (t) => {
   assert.equal(warn.mock.callCount(), 1);
   assert.match(String(warn.mock.calls[0].arguments[0]), /extraPaths \(2\) fill maxUrls \(2\)/);
 });
+
+test('collectURLs: skips sitemap entries that are not URLs and tests the rest', async (t) => {
+  let origin = '';
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/xml' });
+    res.end([
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      `<url><loc>${origin}/de/a</loc></url>`,
+      '<url><loc>/de/relative</loc></url>',
+      '<url><loc>12345</loc></url>',
+      '<url><lastmod>2024-01-01</lastmod></url>',
+      `<url><loc>${origin}/de/b</loc></url>`,
+      '</urlset>',
+    ].join('\n'));
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+
+  const result = await collectURLs(mergeConfig({ referenceUrl: origin, testUrl: 'https://test.example.com' }));
+  assert.deepEqual(result.urls, [`${origin}/de/a`, `${origin}/de/b`]);
+  assert.equal(result.source, 'sitemap');
+  assert.equal(result.total, 4, 'the entries with a loc, before they are filtered');
+  assert.equal(result.filtered, 2);
+});

@@ -9,6 +9,7 @@ The CLI reads the sitemap with its own reader instead of the `sitemapper` packag
 - A sitemap index is read up to the limits; before, all of its sitemaps were read. A larger index gives fewer URLs, so the selection can change.
 - A sitemap of an index that cannot be read is named in a warning. Before, the gap went unnoticed. A sitemap that is cut off is not used; before, the part up to the cut was.
 - Numeric character references such as `&#233;` in a URL are decoded. Before, most of them stayed as text.
+- A sitemap entry that is not an absolute URL is skipped. Before, it stopped the run with an error.
 - The sitemap requests send `extraHTTPHeaders` to the reference host only. A sitemap on another host that needs one of these headers, also after a redirect, cannot be read any more. The run goes on with the URLs of the other sitemaps, or with the crawler when there are none.
 - The requests have other standard headers, for example the `User-Agent` `node` and the `Accept-Language` `*`. Check firewall rules, and sites that choose the content of the sitemap by language.
 

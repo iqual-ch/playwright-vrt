@@ -148,8 +148,13 @@ async function crawlWebsite(
 
 function filterURLs(urls: string[], baseUrl: string, include: string[], exclude: string[]): string[] {
   return urls.filter((url) => {
-    // Convert URL to path for pattern matching
-    const urlObj = new URL(url);
+    // Convert URL to path for pattern matching; a sitemap entry that is not an absolute URL cannot be tested.
+    let urlObj: URL;
+    try {
+      urlObj = new URL(url);
+    } catch {
+      return false;
+    }
     const path = urlObj.pathname + urlObj.search;
 
     // Filter URLs that don't match the reference URL domain

@@ -7,7 +7,7 @@ This page explains which URLs a run tests and why.
 The URLs are chosen in three steps:
 
 1. **Collect** - All URLs of the sitemap at `sitemapPath`. `sitemapPath` is a path on the reference host or an absolute URL. Sitemap indexes are followed; see [Reading the sitemap](#reading-the-sitemap). If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
-2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept. Duplicates are removed; the first occurrence keeps its place.
+2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept. A sitemap entry that is not an absolute URL is skipped. Duplicates are removed; the first occurrence keeps its place.
 3. **Select** - The `extraPaths` come first and take their slots from `maxUrls`. If the other URLs fit into the remaining slots, all of them are tested; otherwise `selection` picks as many as fit.
 
 The tested URLs keep their sitemap order, after the extra paths. The list is cached; see [When the cache is reused](baseline-and-cache.md#when-the-cache-is-reused).
