@@ -18,3 +18,34 @@ export function unavailableReason(status, headers = {}) {
   if (status >= 500 && status <= 599) return `HTTP ${status}`;
   return undefined;
 }
+
+/** maxCaptureHeight when the config has none, as in src/config.ts. */
+export const DEFAULT_MAX_CAPTURE_HEIGHT = 16000;
+
+/**
+ * Pixels per capture up to which Chromium renders the whole image. Beyond about 1.25e8 most of it stays
+ * white without an error (Playwright 1.64.1, measured on one machine), so the margin is small.
+ */
+const MAX_CAPTURE_AREA = 120_000_000;
+
+/**
+ * Height at which a full-page capture ends in a viewport of this width: the
+ * configured cap, lower for a viewport so wide that the capture would reach
+ * Chromium's area limit.
+ * @param {number} cap
+ * @param {number} width
+ */
+export function effectiveCap(cap, width) {
+  return Math.min(cap, Math.floor(MAX_CAPTURE_AREA / width));
+}
+
+/**
+ * Height of the clip of a full-page capture: the page, at least the
+ * viewport, at most the cap.
+ * @param {number} viewportHeight
+ * @param {number} pageHeight
+ * @param {number} cap
+ */
+export function clipHeight(viewportHeight, pageHeight, cap) {
+  return Math.min(Math.max(viewportHeight, pageHeight), cap);
+}

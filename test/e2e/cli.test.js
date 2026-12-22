@@ -674,6 +674,36 @@ test('V: when the reference fails for 30 % of the URLs the run is invalid, nothi
   blockedWs.passed();
 });
 
+test('W: a page taller than maxCaptureHeight is compared down to the cap only', { timeout: TEST_TIMEOUT }, async (t) => {
+  // Two pages of 12,000 px that differ on the test host: /de/upper at 1,000 px, /de/lower at 5,000 px.
+  const pages = { '/de/upper': 'tall.html', '/de/lower': 'tall.html' };
+  const sitemap = Object.keys(pages);
+  const reference = await startSite({ pages, sitemap, vars: { variant: 'same' } });
+  const site = await startSite({ pages, sitemap, vars: { variant: 'changed' } });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxCaptureHeight: 3000 });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+
+  const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
+  assert.equal(pngs.length, 2, JSON.stringify(pngs));
+  for (const png of pngs) {
+    assert.deepEqual(pngSize(path.join(cwd, 'playwright-snapshots', png)), { width: 1920, height: 3000 }, png);
+  }
+
+  // Settling stops at the cap plus one viewport, so the lazy image far below it is never loaded.
+  const belowCap = [...reference.requests, ...site.requests].filter((r) => r.path === '/image.png?below-cap');
+  assert.deepEqual(belowCap, [], 'no request for the image below the cap');
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  const status = Object.fromEntries(summary.outcomes.map((o) => [new URL(o.url).pathname, o.status]));
+  assert.deepEqual(status, { '/de/upper': 'failed', '/de/lower': 'passed' }, describeRun('run', run, cwd));
+
+  ws.passed();
+});
+
 // --- helpers -------------------------------------------------------------------------
 
 function makeWorkspace(referenceUrl, testUrl, config = {}) {
@@ -778,6 +808,12 @@ function testDurations(report) {
   };
   walk(report);
   return durations;
+}
+
+/** Width and height of a PNG, from its IHDR chunk. */
+function pngSize(file) {
+  const header = fs.readFileSync(file).subarray(0, 24);
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 }
 
 function assertNoMarker(cwd) {

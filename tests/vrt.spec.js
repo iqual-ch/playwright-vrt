@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hostPatternToRegExp, hostPatternToUrlPatterns } from './host-pattern.js';
-import { REFERENCE_UNAVAILABLE, unavailableReason } from './capture.js';
+import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight } from './capture.js';
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -48,6 +48,7 @@ const maskSelectors = vrtConfig.mask || [];
 const hideSelectors = vrtConfig.hide || [];
 const blockHostPatterns = vrtConfig.blockHosts || [];
 const blockHosts = blockHostPatterns.map(hostPatternToRegExp);
+const maxCaptureHeight = vrtConfig.maxCaptureHeight || DEFAULT_MAX_CAPTURE_HEIGHT;
 
 // Headers go to the hosts under test only; on third-party hosts they would fail the CORS preflight.
 const scopedHeaders = Object.entries(vrtConfig.extraHTTPHeaders || {});
@@ -112,12 +113,16 @@ for (const entry of entries) {
     }
 
     const viewport = testInfo.project.use.viewport || { width: 1920, height: 1080 };
-    await settlePage(page, viewport.height);
-    await prepareCapture(page);
+    // A page taller than the cap is settled only as far as the capture reaches; below that, nothing changes.
+    const cap = effectiveCap(maxCaptureHeight, viewport.width);
+    const bottom = (await scrollHeight(page, 0)) > cap ? cap + viewport.height : undefined;
+    await settlePage(page, viewport.height, bottom);
+    await prepareCapture(page, viewport.width, bottom);
 
-    // Clip the full-page capture to the viewport width so an overflowing element cannot widen the image.
-    const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => viewport.height);
-    const clip = { x: 0, y: 0, width: viewport.width, height: Math.max(viewport.height, pageHeight) };
+    // Clip the full-page capture to the viewport width so an overflowing element cannot widen the image,
+    // and to the cap, below which the page is not compared.
+    const pageHeight = await scrollHeight(page, viewport.height);
+    const clip = { x: 0, y: 0, width: viewport.width, height: clipHeight(viewport.height, pageHeight, cap) };
 
     const screenshotOptions = {
       fullPage: true,
@@ -134,11 +139,20 @@ for (const entry of entries) {
     try {
       await expect(page).toHaveScreenshot({ ...screenshotOptions, clip });
     } catch (error) {
-      // The page shrank after measuring; capture without the clip instead.
+      // The page shrank after measuring; capture without the clip instead, or with a new one while the cap applies.
       if (!/clip/i.test(String(error && error.message))) throw error;
-      await expect(page).toHaveScreenshot(screenshotOptions);
+      if (pageHeight <= cap) {
+        await expect(page).toHaveScreenshot(screenshotOptions);
+      } else {
+        const height = clipHeight(viewport.height, await scrollHeight(page, viewport.height), cap);
+        await expect(page).toHaveScreenshot({ ...screenshotOptions, clip: { ...clip, height } });
+      }
     }
   });
+}
+
+function scrollHeight(page, fallback) {
+  return page.evaluate(() => document.documentElement.scrollHeight).catch(() => fallback);
 }
 
 // An error page or a failed navigation of the reference must not become the baseline.
@@ -155,10 +169,12 @@ async function gotoReference(page, path) {
 }
 
 // Start lazy images and scroll through the page so scroll-triggered reveals fire, then wait for images and fonts.
-async function settlePage(page, viewportHeight) {
-  await page.evaluate(captureImages, 'eager').catch(() => undefined);
+// With a bottom set, only the part of the page above it.
+async function settlePage(page, viewportHeight, bottom) {
+  await page.evaluate(captureImages, { action: 'eager', bottom }).catch(() => undefined);
   if (settle.scroll) {
-    const totalHeight = await page.evaluate(() => document.documentElement.scrollHeight).catch(() => 0);
+    const pageHeight = await scrollHeight(page, 0);
+    const totalHeight = bottom === undefined ? pageHeight : Math.min(pageHeight, bottom);
     const step = Math.max(200, Math.floor(viewportHeight * 0.8));
     for (let y = step, i = 0; y < totalHeight && i < MAX_SCROLL_STEPS; y += step, i++) {
       await page.evaluate((top) => window.scrollTo({ top, left: 0, behavior: 'instant' }), y).catch(() => undefined);
@@ -167,14 +183,14 @@ async function settlePage(page, viewportHeight) {
     await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' })).catch(() => undefined);
   }
 
-  await waitForMedia(page);
+  await waitForMedia(page, bottom);
 }
 
 // Wait for images (when enabled) and fonts, then let the layout settle.
-async function waitForMedia(page) {
+async function waitForMedia(page, bottom) {
   if (settle.waitForImages) {
     await Promise.race([
-      page.evaluate(captureImages, 'wait').catch(() => undefined),
+      page.evaluate(captureImages, { action: 'wait', bottom }).catch(() => undefined),
       page.waitForTimeout(IMAGES_TIMEOUT),
     ]);
   }
@@ -188,10 +204,16 @@ async function waitForMedia(page) {
 }
 
 // A full-page capture resizes the viewport (resize handlers, lazy images); a throwaway one settles that first.
-async function prepareCapture(page) {
-  await page.screenshot({ fullPage: true, animations: 'disabled', stylePath, timeout: WARMUP_CAPTURE_TIMEOUT }).catch(() => undefined);
-  const pending = await page.evaluate(captureImages, 'pending').catch(() => 1);
-  if (pending > 0) await waitForMedia(page);
+// On a page taller than the cap, one row at the bottom fires the same resize at a fraction of the cost.
+async function prepareCapture(page, viewportWidth, bottom) {
+  const warmup = { fullPage: true, animations: 'disabled', stylePath, timeout: WARMUP_CAPTURE_TIMEOUT };
+  if (bottom !== undefined) {
+    const height = await scrollHeight(page, 1);
+    warmup.clip = { x: 0, y: Math.max(0, height - 1), width: viewportWidth, height: 1 };
+  }
+  await page.screenshot(warmup).catch(() => undefined);
+  const pending = await page.evaluate(captureImages, { action: 'pending', bottom }).catch(() => 1);
+  if (pending > 0) await waitForMedia(page, bottom);
   else await nextFrames(page);
 }
 
@@ -200,15 +222,16 @@ function nextFrames(page) {
 }
 
 /**
- * Runs in the browser, on the <img> that can appear in the capture: rendered and within the page width (lazy
- * images in hidden tabs or off-screen slides never load). 'eager' starts the lazy ones, 'pending' counts the
- * unfinished ones, 'wait' resolves once those have loaded or failed.
+ * Runs in the browser, on the <img> that can appear in the capture: rendered, within the page width (lazy
+ * images in hidden tabs or off-screen slides never load) and starting above `bottom` when it is set.
+ * 'eager' starts the lazy ones, 'pending' counts the unfinished ones, 'wait' resolves once those have loaded
+ * or failed.
  */
-function captureImages(action) {
+function captureImages({ action, bottom }) {
   const width = document.documentElement.clientWidth;
   const images = Array.from(document.images).filter((img) => {
     const r = img.getBoundingClientRect();
-    return img.checkVisibility() && r.right >= 0 && r.left < width;
+    return img.checkVisibility() && r.right >= 0 && r.left < width && (bottom == null || r.top + window.scrollY < bottom);
   });
   if (action === 'eager') {
     for (const img of images) if (img.loading === 'lazy') img.loading = 'eager';

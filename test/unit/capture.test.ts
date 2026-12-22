@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { unavailableReason } from '../../tests/capture.js';
+import { unavailableReason, effectiveCap, clipHeight } from '../../tests/capture.js';
 
 test('unavailableReason: a challenge, 401, 429 and 5xx make the reference unavailable', () => {
   assert.equal(unavailableReason(403, { 'cf-mitigated': 'challenge' }), 'Cloudflare challenge (HTTP 403)');
@@ -16,4 +16,25 @@ test('unavailableReason: a page, a plain 403, a 404 and a 410 are still compared
   for (const status of [200, 204, 304, 400, 403, 404, 410, 600]) {
     assert.equal(unavailableReason(status, { 'content-type': 'text/html' }), undefined, `HTTP ${status}`);
   }
+});
+
+test('effectiveCap: the configured cap, lower only where the capture would pass 120 million pixels', () => {
+  assert.equal(effectiveCap(16000, 1920), 16000);
+  assert.equal(effectiveCap(60000, 1920), 60000);
+  assert.equal(effectiveCap(60000, 375), 60000);
+  assert.equal(effectiveCap(60000, 2560), 46875);
+  assert.equal(effectiveCap(16000, 7500), 16000);
+  assert.equal(effectiveCap(16000, 10000), 12000);
+  assert.equal(effectiveCap(16000, 7501), 15997);
+});
+
+test('clipHeight: the page height, at least the viewport, at most the cap', () => {
+  assert.equal(clipHeight(1080, 500, 16000), 1080);
+  assert.equal(clipHeight(1080, 1080, 16000), 1080);
+  assert.equal(clipHeight(1080, 9900, 16000), 9900);
+  assert.equal(clipHeight(1080, 16000, 16000), 16000);
+  assert.equal(clipHeight(1080, 16001, 16000), 16000);
+  assert.equal(clipHeight(1080, 60000, 3000), 3000);
+  // A cap below the viewport height wins.
+  assert.equal(clipHeight(1080, 5000, 1000), 1000);
 });

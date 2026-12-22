@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>{{path}}</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  .page { position: relative; height: 12000px; }
+  h1 { position: absolute; top: 40px; left: 40px; margin: 0; font: 32px/1 sans-serif; color: #000; }
+  .band { position: absolute; left: 40px; width: 800px; height: 400px; background: #cccccc; }
+  .upper { top: 1000px; }
+  .lower { top: 5000px; }
+  /* Far below the cap plus one viewport of the tests: never loaded when the settling stops there. */
+  .below { position: absolute; top: 11800px; left: 40px; width: 100px; height: 100px; }
+  /* "{{variant}}" is "changed" on the host under test: one band turns blue, chosen by the path. */
+  .changed[data-path="/de/upper"] .upper, .changed[data-path="/de/lower"] .lower { background: #3366cc; }
+</style>
+</head>
+<body class="{{variant}}" data-path="{{path}}">
+<div class="page">
+  <h1>{{path}}</h1>
+  <div class="band upper"></div>
+  <div class="band lower"></div>
+  <img class="below" loading="lazy" src="/image.png?below-cap" alt="">
+</div>
+</body>
+</html>

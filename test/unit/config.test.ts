@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import {
   mergeConfig,
   validateConfig,
+  computeConfigHash,
   unknownConfigKeys,
   KNOWN_CONFIG_KEYS,
   DEFAULT_CONFIG,
@@ -100,6 +101,26 @@ test('failFast defaults to true and must be a boolean', () => {
   for (const failFast of ['false', 0, 1, null]) {
     assert.throws(() => validateConfig(mergeConfig({ ...base, failFast: failFast as any })), { message: 'failFast must be true or false' });
   }
+});
+
+test('maxCaptureHeight defaults to 16000 and must be an integer between 1000 and 60000', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.equal(mergeConfig(base).maxCaptureHeight, 16000);
+  for (const maxCaptureHeight of [1000, 16000, 32000, 60000]) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, maxCaptureHeight })));
+  }
+  for (const maxCaptureHeight of [0, 999, 60001, 16000.5, '16000', null, -1]) {
+    assert.throws(
+      () => validateConfig(mergeConfig({ ...base, maxCaptureHeight: maxCaptureHeight as any })),
+      { message: 'maxCaptureHeight must be an integer between 1000 and 60000' },
+    );
+  }
+});
+
+test('a config without maxCaptureHeight hashes like one with the default', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.equal(computeConfigHash(mergeConfig(base)), computeConfigHash(mergeConfig({ ...base, maxCaptureHeight: 16000 })));
+  assert.notEqual(computeConfigHash(mergeConfig(base)), computeConfigHash(mergeConfig({ ...base, maxCaptureHeight: 15999 })));
 });
 
 test('validateConfig throws for an out-of-range maxDiffPixelRatio', () => {
