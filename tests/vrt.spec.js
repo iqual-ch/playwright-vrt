@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hostPatternToRegExp, hostPatternToUrlPatterns } from './host-pattern.js';
-import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight, captureTimeout, CAPTURE_ATTACHMENT } from './capture.js';
+import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight, captureTimeout, CAPTURE_ATTACHMENT, createRecorder, pageErrorText } from './capture.js';
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -99,12 +99,55 @@ test.beforeEach(async ({ page }) => {
 
 // What the attempt captured, attached as "vrt-capture" for the summary. The hook also runs after a timeout.
 let capture;
+let recorder;
+let captureHosts;
 test.beforeEach(() => {
   capture = undefined;
+  recorder = undefined;
 });
 test.afterEach(async ({}, testInfo) => {
-  if (capture) await testInfo.attach(CAPTURE_ATTACHMENT, { body: JSON.stringify(capture), contentType: 'application/json' });
+  if (!capture) return;
+  // The record is a report only: whatever goes wrong here must not fail the capture.
+  try {
+    recorder.stop();
+    Object.assign(capture, recorder.result(captureHosts));
+  } catch {
+    // Attach the capture without the record.
+  }
+  await testInfo.attach(CAPTURE_ATTACHMENT, { body: JSON.stringify(capture), contentType: 'application/json' });
 });
+
+// Broken resources of the own hosts and JS errors, recorded on both hosts for the "test only" report.
+function recordPage(page) {
+  recorder = createRecorder();
+  captureHosts = new Set(ownHosts);
+  page.on('response', (response) => {
+    try {
+      const request = response.request();
+      // The status of the page itself is checked by pre-flight and, on the reference, before the capture.
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) return;
+      recorder.response({ url: response.url(), type: request.resourceType(), status: response.status() });
+    } catch {
+      // A request without a frame (service worker) or an odd URL: not recorded.
+    }
+  });
+  page.on('pageerror', (error) => {
+    try {
+      recorder.pageError(pageErrorText(error));
+    } catch {
+      // Not recorded.
+    }
+  });
+}
+
+// The host the page ended on after redirects is an own host too.
+function addPageHost(page) {
+  try {
+    captureHosts.add(new URL(page.url()).hostname);
+  } catch {
+    // about:blank after a failed navigation.
+  }
+}
 
 // Create a test for each URL
 for (const entry of entries) {
@@ -114,10 +157,12 @@ for (const entry of entries) {
     const reason = entry.baselineFailed?.[testInfo.project.name];
     test.skip(!!reason, `no baseline: ${reason}`);
     capture = {};
+    recordPage(page);
 
     // Wait for `load`, then give the network a bounded chance to settle; `networkidle` alone can hang on polling widgets.
     if (phase === 'baseline') await gotoReference(page, entry.path);
     else await page.goto(entry.path, { waitUntil: 'load', timeout: GOTO_TIMEOUT });
+    addPageHost(page);
     await page.waitForLoadState('networkidle', { timeout: NETWORK_IDLE_TIMEOUT }).catch(() => undefined);
 
     if (hideSelectors.length > 0) {
