@@ -188,7 +188,9 @@ async function main() {
         console.log('\n🔍 Collecting URLs (first run)...');
       }
 
-      console.log(`   Source: ${config.referenceUrl}${config.sitemapPath || '/sitemap.xml'}`);
+      // A list: the first path after the reference URL, then the others.
+      const sitemapPaths = ([] as string[]).concat(config.sitemapPath || '/sitemap.xml');
+      console.log(`   Source: ${config.referenceUrl}${sitemapPaths.join(', ')}`);
       const urlResult = await collectURLs(config);
 
       const extra = countExtraPaths(urlResult.sections);
@@ -212,6 +214,7 @@ async function main() {
         filtered: urlResult.filtered,
         sections: urlResult.sections,
         languages: urlResult.languages,
+        notRead: urlResult.notRead,
       };
       fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify(selection, null, 2), 'utf-8');
 

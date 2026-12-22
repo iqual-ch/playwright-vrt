@@ -1,6 +1,6 @@
 // Tiny fixture site for the E2E tests: static HTML from test/e2e/fixtures, a generated
-// /sitemap.xml, a request log, and per-path overrides (redirect, destroyed socket,
-// alternative body).
+// /sitemap.xml and optional further sitemaps, a request log, and per-path overrides
+// (redirect, destroyed socket, alternative body).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +18,7 @@ export const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)
  * @param {Record<string, string>} [options.overrides] path -> fixture file served instead of pages[path]
  * @param {Record<string, number>} [options.delays]  path -> milliseconds before the response
  * @param {Record<string, [string, string][]>} [options.alternates] sitemap path -> [hreflang, path or absolute URL] of its hreflang alternates
+ * @param {Record<string, string[]>} [options.sitemaps] more sitemaps: path of the sitemap -> paths it lists, like options.sitemap
  * @param {string} [options.fixtureDir]
  */
 export async function startSite(options) {
@@ -31,6 +32,7 @@ export async function startSite(options) {
     vars = {},
     delays = {},
     alternates = {},
+    sitemaps = {},
     fixtureDir = FIXTURE_DIR,
   } = options;
 
@@ -61,7 +63,8 @@ export async function startSite(options) {
       return;
     }
 
-    if (pathname === '/sitemap.xml') {
+    const listed = pathname === '/sitemap.xml' ? sitemap : sitemaps[pathname];
+    if (listed) {
       const xhtml = Object.keys(alternates).length > 0 ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
       const links = (p) => (alternates[p] || [])
         .map(([hreflang, href]) => `<xhtml:link rel="alternate" hreflang="${hreflang}" href="${href.startsWith('/') ? origin + href : href}"/>`)
@@ -69,7 +72,7 @@ export async function startSite(options) {
       const body = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${xhtml}>`,
-        ...sitemap.map((p) => `  <url><loc>${origin}${p}</loc>${links(p)}</url>`),
+        ...listed.map((p) => `  <url><loc>${origin}${p}</loc>${links(p)}</url>`),
         '</urlset>',
         '',
       ].join('\n');

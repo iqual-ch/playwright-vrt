@@ -537,6 +537,21 @@ test('readSitemaps H8: no document is read once the entries reach the limit', as
   assert.deepEqual(result.problems, [{ url: `${host.origin}/sitemap.xml`, message: '1 more sitemap not read (limit of 3 URLs reached)' }]);
 });
 
+test('readSitemaps H8: a sitemap of the list that the limit leaves out is named as not read', async (t) => {
+  const host = await serve(t, origin => ({
+    '/sitemap.xml': { body: index(`${origin}/a.xml`, `${origin}/b.xml`) },
+    '/a.xml': { body: locs('https://a.example/a') },
+    '/b.xml': { body: locs('https://a.example/b') },
+    '/fr.xml': { body: locs('https://a.example/fr') },
+  }));
+  const result = await readSitemaps([`${host.origin}/sitemap.xml`, `${host.origin}/fr.xml`], { ...options, limits: { documents: 2 } });
+  assert.deepEqual(result.entries.map(e => e.loc), ['https://a.example/a']);
+  assert.deepEqual(result.problems, [
+    { url: `${host.origin}/sitemap.xml`, message: '1 more sitemap not read (limit of 2 sitemaps reached)' },
+    { url: `${host.origin}/fr.xml`, message: 'not read (limit of 2 sitemaps reached)' },
+  ]);
+});
+
 test('readSitemaps: a sitemap URL that is not http or https is a problem', async () => {
   const result = await readSitemaps(['ftp://a.example/sitemap.xml', 'not a url'], options);
   assert.deepEqual(result, { entries: [], problems: [

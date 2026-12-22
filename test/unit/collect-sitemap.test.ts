@@ -9,7 +9,7 @@ import { collectFromSitemap as readEntries } from '../../src/collect.js';
 
 /** The locs of the entries that collectFromSitemap reads. */
 async function collectFromSitemap(...args: Parameters<typeof readEntries>): Promise<string[]> {
-  return (await readEntries(...args)).map(entry => entry.loc);
+  return (await readEntries(...args)).entries.map(entry => entry.loc);
 }
 
 interface Reply { status?: number; headers?: Record<string, string>; body?: string | Buffer }
@@ -128,7 +128,7 @@ test('collectFromSitemap: returns the entries with their alternates', async (t) 
     + '<xhtml:link rel="alternate" hreflang="de" href="https://a.example/de/x"/>'
     + '<xhtml:link rel="alternate" hreflang="fr" href="https://a.example/fr/x"/></url>');
   const host = await serve(t, () => ({ '/sitemap.xml': { body: xml } }));
-  assert.deepEqual(await readEntries(host.origin, '/sitemap.xml', {}), [{
+  assert.deepEqual((await readEntries(host.origin, '/sitemap.xml', {})).entries, [{
     loc: 'https://a.example/de/x',
     alternates: [{ hreflang: 'de', href: 'https://a.example/de/x' }, { hreflang: 'fr', href: 'https://a.example/fr/x' }],
     source: 0,

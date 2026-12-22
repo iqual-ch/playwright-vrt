@@ -355,6 +355,11 @@ export async function readSitemaps(urls: string[], options: ReadOptions): Promis
   async function read(url: string, depth: number, source: number, parent: string): Promise<void> {
     if (seen.has(url)) return;
     const limit = limitReached();
+    if (limit && depth === 0) {
+      // A sitemap of the list that the ones before it left no room for.
+      problem(url, `not read (${limit})`);
+      return;
+    }
     if (limit) {
       skipped ??= { count: 0, url: parent, reason: limit };
       skipped.count++;

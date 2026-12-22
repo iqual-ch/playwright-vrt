@@ -7,13 +7,17 @@ import { isSelectionStrategy, SELECTION_STRATEGIES, type SelectionStrategy } fro
 export const LANGUAGE_MODES = ['weighted', 'off'] as const;
 export type LanguageMode = typeof LANGUAGE_MODES[number];
 
+/** Sitemaps in one sitemapPath list. */
+const MAX_SITEMAPS = 10;
+
 /** A language code such as "de" or "fr-CH"; compared in lower case. */
 const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
 
 export interface VRTConfig {
   referenceUrl: string;
   testUrl: string;
-  sitemapPath?: string;
+  /** Sitemap path on the reference host, or a list of such paths read in order and merged. */
+  sitemapPath?: string | string[];
   maxUrls?: number;
   /** How maxUrls URLs are picked from the filtered sitemap. */
   selection?: SelectionStrategy;
@@ -386,25 +390,45 @@ export function validateConfig(config: VRTConfig): void {
     throw new Error('mainLanguage must be a language code such as "de" or "fr-CH"');
   }
 
+  // A string is taken as before, unchecked; null counts as unset, as before.
+  const sitemapPath: unknown = config.sitemapPath;
+  if (sitemapPath !== undefined && sitemapPath !== null && typeof sitemapPath !== 'string') {
+    if (!Array.isArray(sitemapPath)) {
+      throw new Error('sitemapPath must be a path such as "/sitemap.xml" or a list of such paths');
+    }
+    if (sitemapPath.length === 0) {
+      throw new Error('sitemapPath must not be empty: list at least one sitemap, or remove "sitemapPath" to read /sitemap.xml');
+    }
+    validatePathList('sitemapPath', sitemapPath, config.referenceUrl);
+    if (sitemapPath.length > MAX_SITEMAPS) {
+      throw new Error(`sitemapPath lists more than ${MAX_SITEMAPS} sitemaps`);
+    }
+  }
+
   if (config.extraPaths !== undefined) {
     if (!Array.isArray(config.extraPaths)) {
       throw new Error('extraPaths must be a list of paths on the reference host starting with "/"');
     }
-    const referenceOrigin = new URL(config.referenceUrl).origin;
-    const bad = config.extraPaths.findIndex(p => {
-      if (typeof p !== 'string' || !p.startsWith('/')) return true;
-      try {
-        return new URL(p, config.referenceUrl).origin !== referenceOrigin;
-      } catch {
-        return true;
-      }
-    });
-    if (bad !== -1) {
-      throw new Error(`extraPaths: ${JSON.stringify(config.extraPaths[bad])} must be a path on the reference host starting with "/"`);
-    }
+    validatePathList('extraPaths', config.extraPaths, config.referenceUrl);
   }
 
   if (config.workers !== undefined && (!Number.isInteger(config.workers) || config.workers < 1)) {
     throw new Error('workers must be a positive integer');
+  }
+}
+
+/** Throws unless every entry of `paths` is a path on the reference host starting with "/". */
+function validatePathList(key: string, paths: unknown[], referenceUrl: string): void {
+  const referenceOrigin = new URL(referenceUrl).origin;
+  const bad = paths.findIndex(p => {
+    if (typeof p !== 'string' || !p.startsWith('/')) return true;
+    try {
+      return new URL(p, referenceUrl).origin !== referenceOrigin;
+    } catch {
+      return true;
+    }
+  });
+  if (bad !== -1) {
+    throw new Error(`${key}: ${JSON.stringify(paths[bad])} must be a path on the reference host starting with "/"`);
   }
 }

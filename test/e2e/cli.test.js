@@ -589,6 +589,65 @@ test('R: when the Playwright process of the test phase dies without results the 
   ws.passed();
 });
 
+// One sitemap per language; the Italian one is listed in the config but missing on the host.
+const LIST_SITEMAPS = { '/de/sitemap.xml': ['/de', '/de/news', '/de/news/n1'], '/fr/sitemap.xml': ['/fr', '/fr/news'] };
+
+function listSite() {
+  const pages = Object.fromEntries(Object.values(LIST_SITEMAPS).flat().map((p) => [p, 'page.html']));
+  return startSite({ pages, sitemap: [], sitemaps: LIST_SITEMAPS });
+}
+
+test('T: a sitemapPath list is merged; an unreadable sitemap is reported and the others are tested; the cached run keeps the report', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await listSite();
+  const site = await listSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const sitemapPath = ['/de/sitemap.xml', '/it/sitemap.xml', '/fr/sitemap.xml'];
+  const cwd = makeWorkspace(reference.origin, site.origin, { sitemapPath });
+  const ws = keepOnFailure(t, cwd);
+  const urlsPath = path.join(cwd, 'playwright-snapshots', 'urls.json');
+  const notReadText = `${reference.origin}/it/sitemap.xml: HTTP 404`;
+
+  const first = await runCli(cwd);
+  assert.equal(first.code, 0, describeRun('first run', first, cwd));
+  assert.ok(first.stdout.split('\n').includes(`   Source: ${reference.origin}/de/sitemap.xml, /it/sitemap.xml, /fr/sitemap.xml`), describeRun('first run', first, cwd));
+  assert.ok(first.stderr.split('\n').includes(`⚠️ Sitemap incomplete: ${notReadText}`), describeRun('first run', first, cwd));
+  assert.deepEqual(
+    reference.requests.filter((r) => r.path.endsWith('sitemap.xml')).map((r) => r.path),
+    ['/de/sitemap.xml', '/it/sitemap.xml', '/fr/sitemap.xml'],
+    'each sitemap is requested once, in list order; /sitemap.xml is not',
+  );
+
+  // All URLs fit: the German sitemap first, then the French one.
+  const expected = ['/de', '/de/news', '/de/news/n1', '/fr', '/fr/news'].map((p) => `${reference.origin}${p}`);
+  assert.deepEqual(readJson(urlsPath), expected, describeRun('first run', first, cwd));
+
+  const selection = readJson(path.join(cwd, 'playwright-snapshots', 'selection.json'));
+  assert.equal(selection.source, 'sitemap');
+  assert.equal(selection.total, 5);
+  assert.deepEqual(selection.languages, [{ language: 'de', total: 3, picked: 3 }, { language: 'fr', total: 2, picked: 2 }]);
+  assert.deepEqual(selection.notRead, [notReadText]);
+
+  const notReadLine = `⚠️ Sitemap incomplete: \`${notReadText}\``;
+  const assertSummary = (label) => {
+    const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+    assert.deepEqual(summary.selection, selection, label);
+    assert.equal(summary.passed, 5, label);
+    const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+    const at = lines.indexOf(notReadLine);
+    assert.ok(at > lines.indexOf('### URL selection') && at < lines.indexOf('<details>'), `${label}: summary.md has ${JSON.stringify(notReadLine)} above <details>:\n${lines.join('\n')}`);
+  };
+  assertSummary('first run');
+
+  // Cached run: the summary still names the sitemap that was not read.
+  const second = await runCli(cwd);
+  assert.equal(second.code, 0, describeRun('second run', second, cwd));
+  assert.match(second.stdout, /Using cached URLs from previous run/, describeRun('second run', second, cwd));
+  assert.deepEqual(readJson(urlsPath), expected);
+  assertSummary('second run');
+
+  ws.passed();
+});
+
 // --- helpers -------------------------------------------------------------------------
 
 function makeWorkspace(referenceUrl, testUrl, config = {}) {
