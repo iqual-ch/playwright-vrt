@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, failureBudget, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -125,6 +125,60 @@ test('parsePlaywrightResults reports the differing pixel count or the size misma
   const outcomes = parsePlaywrightResults(outputDir);
   assert.equal(outcomes.find(o => o.url === 'https://x/pixels')?.message, '4200 pixels differ (ratio 0.01)');
   assert.equal(outcomes.find(o => o.url === 'https://x/size')?.message, 'Expected an image 1920px by 5000px, received 1920px by 5100px. 12 pixels differ (ratio 0.01)');
+});
+
+// Messages as Playwright 1.64.1 writes them to results.json; call log lines are dimmed with ANSI codes.
+const dim = (line: string) => `\u001b[2m${line}\u001b[22m`;
+const matcherHeader = 'Error: \u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveScreenshot\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed';
+const expectLine = dim('  - Expect "toHaveScreenshot" with timeout 30000ms');
+const verifying = dim('    - verifying given screenshot expectation');
+const capture = [dim('  - taking page screenshot'), dim('    - disabled all CSS animations'), dim('  - waiting for fonts to load...'), dim('  - fonts loaded')];
+const compared = (line: string) => dim(`  - ${line}`);
+const pixelLine = '2345 pixels (ratio 0.01 of all image pixels) are different.';
+const sizeLine = 'Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels (ratio 0.01 of all image pixels) are different.';
+const failureMessages = {
+  diff: [matcherHeader, '', `  ${pixelLine}`, '', 'Call log:', expectLine, verifying, ...capture, compared(pixelLine), dim('  - waiting 100ms before taking screenshot'), ...capture, dim('  - captured a stable screenshot'), compared(pixelLine), ''],
+  size: [matcherHeader, '', `  ${sizeLine}`, '', 'Call log:', expectLine, verifying, ...capture, compared(sizeLine), dim('  - waiting 100ms before taking screenshot'), ...capture, dim('  - captured a stable screenshot'), compared(sizeLine), ''],
+  timeout: [matcherHeader, '', 'Timeout: 30000ms', '  Timeout 30000ms exceeded.', '', 'Call log:', expectLine, verifying, ...capture, compared(sizeLine), dim('  - waiting 100ms before taking screenshot'), dim('  - Timeout 30000ms exceeded.'), ''],
+  unstable: [matcherHeader, '', 'Timeout: 30000ms', '  Failed to take two consecutive stable screenshots.', '', 'Call log:', expectLine, verifying, ...capture, compared('6789 pixels (ratio 0.01 of all image pixels) are different.'), dim('  - waiting 100ms before taking screenshot'), ...capture, compared('5432 pixels (ratio 0.01 of all image pixels) are different.'), dim('  - waiting 250ms before taking screenshot'), ...capture, ''],
+  goto: ['TimeoutError: page.goto: Timeout 45000ms exceeded.', 'Call log:', dim('  - navigating to "https://www.example.com/de/", waiting until "load"'), ''],
+};
+
+test('describeFailure names the five failure shapes seen in CI runs', () => {
+  const described = Object.fromEntries(Object.entries(failureMessages).map(([name, lines]) => [name, describeFailure(lines.join('\n'))]));
+  assert.deepEqual(described, {
+    diff: { reason: 'diff', text: '2345 pixels differ (ratio 0.01)' },
+    size: { reason: 'diff', text: 'Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels differ (ratio 0.01)' },
+    timeout: { reason: 'timeout', text: 'screenshot timeout after 30 s; first comparison: Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels differ (ratio 0.01)' },
+    unstable: { reason: 'unstable', text: 'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 6789 pixels differ (ratio 0.01)' },
+    goto: { reason: 'error', text: 'TimeoutError: page.goto: Timeout 45000ms exceeded.' },
+  });
+});
+
+test('describeFailure: a screenshot timeout before any comparison has no comparison to name', () => {
+  const lines = [matcherHeader, '', 'Timeout: 30000ms', '  Timeout 30000ms exceeded.', '', 'Call log:', expectLine, verifying, ...capture, dim('  - Timeout 30000ms exceeded.'), ''];
+  assert.deepEqual(describeFailure(lines.join('\n')), { reason: 'timeout', text: 'screenshot timeout after 30 s' });
+});
+
+test('writeSummary lists visual differences apart from captures that failed on the test host', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'failed', message: '12 pixels differ (ratio 0.01)', reason: 'diff' },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', message: 'screenshot timeout after 30 s', reason: 'timeout' },
+    { url: 'https://x/c', project: 'desktop', status: 'failed', message: 'unstable page: no two consecutive screenshots matched within 30 s', reason: 'unstable' },
+    { url: 'https://x/d', project: 'desktop', status: 'failed', message: 'TimeoutError: page.goto: Timeout 45000ms exceeded.', reason: 'error' },
+  ], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Visual differences', '',
+    '- https://x/a [desktop]: 12 pixels differ (ratio 0.01)', '',
+    '### Capture failed on the test host', '',
+    '- https://x/b [desktop]: screenshot timeout after 30 s',
+    '- https://x/c [desktop]: unstable page: no two consecutive screenshots matched within 30 s',
+    '- https://x/d [desktop]: TimeoutError: page.goto: Timeout 45000ms exceeded.',
+  ].join('\n')), md);
 });
 
 function spec(url: string, status: string, results: any[] = [{ status: 'passed' }]) {

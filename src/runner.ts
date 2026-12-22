@@ -56,6 +56,8 @@ export interface TestOutcome {
   status: 'passed' | 'failed' | 'flaky' | 'skipped' | 'notRun';
   /** Error message of the last attempt. */
   message?: string;
+  /** Kind of the failure of the last attempt. */
+  reason?: FailureReason;
   /** Set when the failure is a missing baseline; holds the baseline capture error. */
   noBaseline?: string;
 }
@@ -526,7 +528,7 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
         const attempts: any[] = test.results || [];
         const last = attempts[attempts.length - 1];
         let status: TestOutcome['status'];
-        let message: string | undefined;
+        let failure: ReturnType<typeof describeFailure> | undefined;
 
         // A stop at --max-failures leaves tests that never started (skipped, no result), were
         // interrupted (last result interrupted, also after a failed first attempt), or failed
@@ -550,10 +552,10 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
             break;
           default:
             status = 'failed';
-            message = describeFailure(last?.error?.message || last?.errors?.[0]?.message || 'failed');
+            failure = describeFailure(last?.error?.message || last?.errors?.[0]?.message || 'failed');
         }
 
-        outcomes.push({ url, project, status, message });
+        outcomes.push(failure ? { url, project, status, message: failure.text, reason: failure.reason } : { url, project, status });
       }
     }
     for (const child of suite.suites || []) {
@@ -706,7 +708,10 @@ export function writeSummary(
 ): void {
   fs.mkdirSync(outputDir, { recursive: true });
 
-  const failed = results.outcomes.filter(o => o.status === 'failed' && !o.noBaseline);
+  const compared = results.outcomes.filter(o => o.status === 'failed' && !o.noBaseline);
+  // A failure without a reason is listed as a visual difference.
+  const failed = compared.filter(o => !o.reason || o.reason === 'diff');
+  const captureFailed = compared.filter(o => o.reason && o.reason !== 'diff');
   const noBaseline = results.outcomes.filter(o => o.status === 'failed' && o.noBaseline);
   const flaky = results.outcomes.filter(o => o.status === 'flaky');
   const notRun = results.outcomes.filter(o => o.status === 'notRun');
@@ -737,6 +742,10 @@ export function writeSummary(
   if (failed.length > 0) {
     lines.push('', '### Visual differences', '');
     for (const o of failed) lines.push(`- ${o.url} [${o.project}]: ${o.message || ''}`);
+  }
+  if (captureFailed.length > 0) {
+    lines.push('', '### Capture failed on the test host', '');
+    for (const o of captureFailed) lines.push(`- ${o.url} [${o.project}]: ${o.message || ''}`);
   }
   if (noBaseline.length > 0) {
     lines.push('', '### No baseline from the reference host', '');
@@ -808,15 +817,45 @@ function stripAnsi(text: string): string {
   return text.replace(/\[[0-9;]*m/g, '');
 }
 
-/** Screenshot failures are summarised by their size mismatch and pixel count; anything else by its first line. */
-function describeFailure(message: string): string {
+/**
+ * Kind of a failed comparison: a visual difference, a page that never held
+ * still, a screenshot that ran out of time, or any other error.
+ */
+export type FailureReason = 'diff' | 'unstable' | 'timeout' | 'error';
+
+const SIZE_TEXT = /Expected an image \d+px by \d+px, received \d+px by \d+px\./;
+const PIXELS_TEXT = /(\d+) pixels \(ratio ([\d.]+) of all image pixels\) are different/;
+
+/**
+ * Summary text and kind of a test failure. A page that never held still and
+ * a screenshot timeout are named as such, with the first comparison of the
+ * call log appended; a visual difference by its size mismatch and pixel
+ * count; anything else by its first line.
+ */
+export function describeFailure(message: string): { text: string; reason: FailureReason } {
   const text = stripAnsi(message);
-  const size = text.match(/Expected an image \d+px by \d+px, received \d+px by \d+px\./);
-  const pixels = text.match(/(\d+) pixels \(ratio ([\d.]+) of all image pixels\) are different/);
-  if (size || pixels) {
-    return [size?.[0], pixels ? `${pixels[1]} pixels differ (ratio ${pixels[2]})` : undefined].filter(Boolean).join(' ');
+  const seconds = text.match(/timeout:? (\d+)ms/i)?.[1];
+  const within = seconds ? ` within ${Number(seconds) / 1000} s` : '';
+  const comparison = text.split('\n').map(comparisonText).find(Boolean);
+  const first = comparison ? `; first comparison: ${comparison}` : '';
+  if (text.includes('Failed to take two consecutive stable screenshots')) {
+    return { reason: 'unstable', text: `unstable page: no two consecutive screenshots matched${within}${first}` };
   }
-  return firstLine(text).replace(/^Error: /, '');
+  const timeout = text.includes('toHaveScreenshot') ? text.match(/Timeout (\d+)ms exceeded/) : null;
+  if (timeout) {
+    return { reason: 'timeout', text: `screenshot timeout after ${Number(timeout[1]) / 1000} s${first}` };
+  }
+  const diff = comparisonText(text);
+  if (diff) return { reason: 'diff', text: diff };
+  return { reason: 'error', text: firstLine(text).replace(/^Error: /, '') };
+}
+
+/** Size mismatch and pixel count of a screenshot comparison, as "<size> <n> pixels differ (ratio r)". */
+function comparisonText(text: string): string | undefined {
+  const size = text.match(SIZE_TEXT);
+  const pixels = text.match(PIXELS_TEXT);
+  if (!size && !pixels) return undefined;
+  return [size?.[0], pixels ? `${pixels[1]} pixels differ (ratio ${pixels[2]})` : undefined].filter(Boolean).join(' ');
 }
 
 function firstLine(text: string): string {
