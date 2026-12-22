@@ -54,6 +54,11 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
   assert.match(summaryMd, /\| Passed \| Failed \| Total \|/);
   assert.match(summaryMd, /\| 3 \| 0 \| 3 \|/);
+  // Every compared URL reports what was captured; none of these short pages was capped.
+  for (const o of summary.outcomes) {
+    assert.ok(o.capture?.pageHeight > 0 && o.capture.capturedHeight >= o.capture.pageHeight, `capture: ${JSON.stringify(o)}`);
+  }
+  assert.doesNotMatch(summaryMd, /### Capped captures/, `summary.md:\n${summaryMd}`);
 
   // The redirect on the reference host is followed and the final path is compared on both sides.
   // A sitemap with at most maxUrls URLs is tested in full, in sitemap order.
@@ -700,6 +705,15 @@ test('W: a page taller than maxCaptureHeight is compared down to the cap only', 
   const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
   const status = Object.fromEntries(summary.outcomes.map((o) => [new URL(o.url).pathname, o.status]));
   assert.deepEqual(status, { '/de/upper': 'failed', '/de/lower': 'passed' }, describeRun('run', run, cwd));
+
+  // Both pages are reported as capped, with the height of the page on the test host.
+  for (const o of summary.outcomes) {
+    assert.deepEqual(o.capture, { pageHeight: 12000, capturedHeight: 3000 }, JSON.stringify(o));
+  }
+  const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+  const section = lines.indexOf('### Capped captures (bottom not compared)');
+  assert.ok(section > 0, lines.join('\n'));
+  assert.deepEqual(lines.slice(section + 2, section + 4).sort(), sitemap.map((p) => `- ${reference.origin}${p} [desktop]: page 12,000 px on the test host; compared the first 3,000 px`).sort(), lines.join('\n'));
 
   ws.passed();
 });

@@ -19,6 +19,9 @@ export function unavailableReason(status, headers = {}) {
   return undefined;
 }
 
+/** Name of the JSON attachment with what an attempt captured: { pageHeight, capturedHeight }. */
+export const CAPTURE_ATTACHMENT = 'vrt-capture';
+
 /** maxCaptureHeight when the config has none, as in src/config.ts. */
 export const DEFAULT_MAX_CAPTURE_HEIGHT = 16000;
 

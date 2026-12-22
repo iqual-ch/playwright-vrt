@@ -577,3 +577,58 @@ test('writeSummary: an invalid run says so below the Baseline line and in summar
   const json = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8'));
   assert.deepEqual(json.invalid, { referenceFailed: 3, total: 10, reasons: { 'reference unavailable: HTTP 503': 3 } });
 });
+
+function captureAttachment(record: unknown) {
+  return { name: 'vrt-capture', contentType: 'application/json', body: Buffer.from(JSON.stringify(record)).toString('base64') };
+}
+
+test('parsePlaywrightResults reads the capture of the last attempt from its "vrt-capture" attachment', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{
+      specs: [
+        spec('https://x/a', 'expected', [{ status: 'passed', attachments: [{ name: 'screenshot', path: '/tmp/a.png' }, captureAttachment({ pageHeight: 2400, capturedHeight: 2400 })] }]),
+        spec('https://x/b', 'unexpected', [
+          { status: 'failed', attachments: [captureAttachment({ pageHeight: 24000, capturedHeight: 16000 })] },
+          { status: 'failed', error: { message: 'Screenshot comparison failed' }, attachments: [captureAttachment({ pageHeight: 23990, capturedHeight: 16000 })] },
+        ]),
+        spec('https://x/c', 'expected', [{ status: 'passed', attachments: [captureAttachment({})] }]),
+        spec('https://x/d', 'expected', [{ status: 'passed', attachments: [{ name: 'vrt-capture', body: 'not json' }] }]),
+        spec('https://x/e', 'skipped', [{ status: 'skipped' }]),
+      ],
+    }],
+  });
+  const outcomes = parsePlaywrightResults(outputDir);
+  assert.deepEqual(outcomes.map(o => o.capture), [
+    { pageHeight: 2400, capturedHeight: 2400 },
+    { pageHeight: 23990, capturedHeight: 16000 },
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test('writeSummary lists the captures that ended at the cap, and summary.json has every capture', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'passed', capture: { pageHeight: 2400, capturedHeight: 2400 } },
+    { url: 'https://x/b', project: 'desktop', status: 'passed', capture: { pageHeight: 24000, capturedHeight: 16000 } },
+    { url: 'https://x/c', project: 'desktop', status: 'failed', message: '12 pixels differ (ratio 0.01)', reason: 'diff', capture: { pageHeight: 16001, capturedHeight: 16000 } },
+    { url: 'https://x/d', project: 'desktop', status: 'passed', capture: { pageHeight: 500, capturedHeight: 1080 } },
+  ], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Capped captures (bottom not compared)', '',
+    '- https://x/b [desktop]: page 24,000 px on the test host; compared the first 16,000 px',
+    '- https://x/c [desktop]: page 16,001 px on the test host; compared the first 16,000 px',
+    '',
+  ].join('\n')), md);
+  const outcomes = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8')).outcomes;
+  assert.deepEqual(outcomes.map((o: any) => o.capture?.pageHeight), [2400, 24000, 16001, 500]);
+
+  const none = tmpDir();
+  writeSummary(none, config, summarize([r.outcomes[0], r.outcomes[3]], plan([])), plan([]), { source: 'captured', complete: true });
+  assert.doesNotMatch(fs.readFileSync(path.join(none, 'summary.md'), 'utf-8'), /Capped captures/);
+});

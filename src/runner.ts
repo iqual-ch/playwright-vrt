@@ -62,6 +62,15 @@ export interface TestOutcome {
   noBaseline?: string;
   /** Why there is no baseline: the reference host failed, the capture failed, or the config named a missing page. */
   noBaselineKind?: NoBaselineKind;
+  /** What the last attempt captured, from its "vrt-capture" attachment. */
+  capture?: CaptureInfo;
+}
+
+export interface CaptureInfo {
+  /** Height of the page when it was captured, in px. */
+  pageHeight: number;
+  /** Height of the capture; below pageHeight when the page was taller than maxCaptureHeight. */
+  capturedHeight: number;
 }
 
 export type NoBaselineKind = 'unavailable' | 'capture' | 'config';
@@ -706,7 +715,10 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
             failure = describeFailure(last?.error?.message || last?.errors?.[0]?.message || 'failed');
         }
 
-        outcomes.push(failure ? { url, project, status, message: failure.text, reason: failure.reason } : { url, project, status });
+        const outcome: TestOutcome = failure ? { url, project, status, message: failure.text, reason: failure.reason } : { url, project, status };
+        const capture = captureOf(last);
+        if (capture) outcome.capture = capture;
+        outcomes.push(outcome);
       }
     }
     for (const child of suite.suites || []) {
@@ -719,6 +731,26 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
   }
 
   return outcomes;
+}
+
+/** Attachment of tests/vrt.spec.js with what an attempt captured; its body is base64 in results.json. */
+const CAPTURE_ATTACHMENT = 'vrt-capture';
+
+/** The capture record of a Playwright test result, if it has a valid one. */
+function captureOf(result: any): CaptureInfo | undefined {
+  const attachment = (result?.attachments || []).find((a: any) => a?.name === CAPTURE_ATTACHMENT && typeof a.body === 'string');
+  if (!attachment) return undefined;
+  try {
+    const { pageHeight, capturedHeight } = JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf-8'));
+    return Number.isFinite(pageHeight) && Number.isFinite(capturedHeight) ? { pageHeight, capturedHeight } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether the capture ended at the cap, above the bottom of the page. */
+function isCapped(capture: CaptureInfo | undefined): boolean {
+  return capture !== undefined && capture.capturedHeight < capture.pageHeight;
 }
 
 export function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
@@ -836,6 +868,11 @@ export function selectionLines(selection: SelectionInfo): string[] {
   return lines;
 }
 
+/** Pixels with a thousands separator: 24,000. */
+function px(n: number): string {
+  return n.toLocaleString('en-US');
+}
+
 function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -870,6 +907,7 @@ export function writeSummary(
   const noBaseline = missing.filter(o => o.noBaselineKind !== 'unavailable');
   const flaky = results.outcomes.filter(o => o.status === 'flaky');
   const notRun = results.outcomes.filter(o => o.status === 'notRun');
+  const capped = results.outcomes.filter(o => isCapped(o.capture));
   const stop = results.stoppedEarly;
   const noted = plan.entries.filter(e => e.notes && e.notes.length > 0);
 
@@ -920,6 +958,12 @@ export function writeSummary(
   if (flaky.length > 0) {
     lines.push('', '### Flaky (passed on retry)', '');
     for (const o of flaky) lines.push(`- ${o.url} [${o.project}]`);
+  }
+  if (capped.length > 0) {
+    lines.push('', '### Capped captures (bottom not compared)', '');
+    for (const o of capped) {
+      lines.push(`- ${o.url} [${o.project}]: page ${px(o.capture!.pageHeight)} px on the test host; compared the first ${px(o.capture!.capturedHeight)} px`);
+    }
   }
   if (noted.length > 0) {
     lines.push('', '### Pre-flight notes', '');

@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hostPatternToRegExp, hostPatternToUrlPatterns } from './host-pattern.js';
-import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight, captureTimeout } from './capture.js';
+import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight, captureTimeout, CAPTURE_ATTACHMENT } from './capture.js';
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -97,6 +97,15 @@ test.beforeEach(async ({ page }) => {
   await cdp.send('Fetch.enable', { patterns: patterns.map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
 });
 
+// What the attempt captured, attached as "vrt-capture" for the summary. The hook also runs after a timeout.
+let capture;
+test.beforeEach(() => {
+  capture = undefined;
+});
+test.afterEach(async ({}, testInfo) => {
+  if (capture) await testInfo.attach(CAPTURE_ATTACHMENT, { body: JSON.stringify(capture), contentType: 'application/json' });
+});
+
 // Create a test for each URL
 for (const entry of entries) {
   test(`VRT: ${entry.url}`, async ({ page }, testInfo) => {
@@ -104,6 +113,7 @@ for (const entry of entries) {
     // captured; the runner sets the reason in plan.json before either phase, and the summary reports it.
     const reason = entry.baselineFailed?.[testInfo.project.name];
     test.skip(!!reason, `no baseline: ${reason}`);
+    capture = {};
 
     // Wait for `load`, then give the network a bounded chance to settle; `networkidle` alone can hang on polling widgets.
     if (phase === 'baseline') await gotoReference(page, entry.path);
@@ -125,6 +135,7 @@ for (const entry of entries) {
     // and to the cap, below which the page is not compared.
     const pageHeight = await scrollHeight(page, viewport.height);
     const clip = { x: 0, y: 0, width: viewport.width, height: clipHeight(viewport.height, pageHeight, cap) };
+    Object.assign(capture, { pageHeight, capturedHeight: clip.height });
 
     const screenshotOptions = {
       fullPage: true,
@@ -147,7 +158,9 @@ for (const entry of entries) {
       if (pageHeight <= cap) {
         await expect(page).toHaveScreenshot(screenshotOptions);
       } else {
-        const height = clipHeight(viewport.height, await scrollHeight(page, viewport.height), cap);
+        const shrunk = await scrollHeight(page, viewport.height);
+        const height = clipHeight(viewport.height, shrunk, cap);
+        Object.assign(capture, { pageHeight: shrunk, capturedHeight: height });
         await expect(page).toHaveScreenshot({ ...screenshotOptions, clip: { ...clip, height } });
       }
     }
