@@ -90,6 +90,18 @@ test('validateConfig accepts a positive integer maxUrls and rejects anything els
   }
 });
 
+test('failFast defaults to true and must be a boolean', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.equal(mergeConfig(base).failFast, true);
+  assert.equal(mergeConfig({ ...base, failFast: false }).failFast, false);
+  for (const failFast of [true, false]) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, failFast })));
+  }
+  for (const failFast of ['false', 0, 1, null]) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, failFast: failFast as any })), { message: 'failFast must be true or false' });
+  }
+});
+
 test('validateConfig throws for an out-of-range maxDiffPixelRatio', () => {
   const config = mergeConfig({
     testUrl: 'https://a.example',

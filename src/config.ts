@@ -48,6 +48,8 @@ export interface VRTConfig {
   timezoneId?: string;
   /** Playwright workers for the screenshot runs. */
   workers?: number;
+  /** Stop the test phase once 30 % of the tests failed (from 10 tests on). */
+  failFast?: boolean;
   /** One request per URL on both hosts before the screenshots (warm-up, redirects, status log). */
   preflight?: boolean;
   settle?: {
@@ -81,6 +83,7 @@ const CONFIG_KEYS: Record<keyof VRTConfig, true> = {
   locale: true,
   timezoneId: true,
   workers: true,
+  failFast: true,
   preflight: true,
   settle: true,
 };
@@ -216,6 +219,7 @@ export const DEFAULT_CONFIG: Partial<VRTConfig> = {
   locale: 'de-CH',
   timezoneId: 'Europe/Zurich',
   workers: 3,
+  failFast: true,
   preflight: true,
   settle: {
     scroll: true,
@@ -385,5 +389,9 @@ export function validateConfig(config: VRTConfig): void {
 
   if (config.workers !== undefined && (!Number.isInteger(config.workers) || config.workers < 1)) {
     throw new Error('workers must be a positive integer');
+  }
+
+  if (config.failFast !== undefined && typeof config.failFast !== 'boolean') {
+    throw new Error('failFast must be true or false');
   }
 }
