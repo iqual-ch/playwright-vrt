@@ -56,7 +56,7 @@ export async function collectURLs(config: VRTConfig): Promise<URLCollectionResul
   };
 }
 
-async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<string[]> {
+export async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<string[]> {
   const sitemapUrl = new URL(sitemapPath, baseUrl).toString();
 
   const sitemap = new Sitemapper({
