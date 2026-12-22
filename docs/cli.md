@@ -19,7 +19,7 @@ Either `--config` or `--test` is required. `--test`, `--reference` and `--max-ur
 | `--reference <url>` | Reference host. Overrides `referenceUrl`. Without a reference host the test host is its own reference; see [Baseline and cache](baseline-and-cache.md#where-the-baseline-comes-from). |
 | `--output <dir>` | Directory for the HTML report, `results.json`, `summary.md` and `summary.json`. Default `playwright-report`. `playwright-snapshots/` and `playwright-tmp/` stay in the working directory. |
 | `--max-urls <number>` | Overrides `maxUrls`. `0` or a value that is not a number is ignored; a negative number is a config error. |
-| `--project <name>` | Runs one viewport only: the `name` of one entry in `viewports`. |
+| `--project <name>` | Runs one viewport only: the `name` of one entry in `viewports`. A name that is not in `viewports` runs no test, and the run stops with exit code 2. |
 | `--verbose` | Detailed logging. |
 | `--headed` | Shows the browser window. |
 | `--update-baseline` | Collects the URLs and creates the baseline again, also when the cache is valid. See [Forcing a new baseline](baseline-and-cache.md#forcing-a-new-baseline). |
@@ -60,12 +60,10 @@ npx @iqual/playwright-vrt run --test https://staging.example.com --update-baseli
 npx @iqual/playwright-vrt run --test https://staging.example.com
 ```
 
-Without a reference host and without a valid cache, a run without `--update-baseline` stops with exit code 2.
-
 ## Exit codes
 
 - `0`: no test failed. A test that passed on a retry (flaky) counts as passed.
-- `1`: at least one test failed. The page differs from the baseline, has no baseline from the reference host, or could not be captured on the test host.
+- `1`: at least one test failed. The page differs from the baseline, has no baseline from the reference host, or could not be captured on the test host. See [Reading a failed run](reports.md#reading-a-failed-run).
 - `2`: the run stopped with an error:
   - neither `--config` nor `--test` is given;
   - a [config error](configuration.md#validation);

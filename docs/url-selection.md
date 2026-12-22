@@ -6,7 +6,7 @@ This page explains which URLs a run tests and why.
 
 The URLs are chosen in three steps:
 
-1. **Collect** - All URLs of the sitemap at `sitemapPath` on the reference host. If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead.
+1. **Collect** - All URLs of the sitemap at `sitemapPath`. `sitemapPath` is a path on the reference host or an absolute URL. Sitemap indexes are followed. The request times out after 15 s. If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
 2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept. Duplicates are removed; the first occurrence keeps its place.
 3. **Select** - The `extraPaths` come first and take their slots from `maxUrls`. If the other URLs fit into the remaining slots, all of them are tested; otherwise `selection` picks as many as fit.
 
@@ -36,16 +36,16 @@ Example with `maxUrls: 6`:
 
 | Sitemap | Group | `sectionRotation` | `ordered` |
 |---|---|:---:|:---:|
-| `/de` | root | ✓ | ✓ |
-| `/fr` | root | ✓ | ✓ |
-| `/de/products` | `/products` | ✓ | ✓ |
-| `/de/products/chairs` | `/products` | ✓ | ✓ |
-| `/de/products/chairs/oak` | `/products` | | ✓ |
-| `/de/products/tables` | `/products` | | ✓ |
+| `/de` | root | yes | yes |
+| `/fr` | root | yes | yes |
+| `/de/products` | `/products` | yes | yes |
+| `/de/products/chairs` | `/products` | yes | yes |
+| `/de/products/chairs/oak` | `/products` | | yes |
+| `/de/products/tables` | `/products` | | yes |
 | `/de/news/2026/launch` | `/news` | | |
-| `/de/news` | `/news` | ✓ | |
+| `/de/news` | `/news` | yes | |
 | `/de/news/award` | `/news` | | |
-| `/de/kontakt` | `(single pages)` | ✓ | |
+| `/de/kontakt` | `(single pages)` | yes | |
 | `/fr/contact` | `(single pages)` | | |
 | `/de/imprint` | `(single pages)` | | |
 
@@ -60,7 +60,7 @@ The two roots come first. In the first round `/products`, `/news` and `(single p
 ## Limits
 
 - **Flat URLs.** If all content is on the top level (`/my-article`), all of it is in `(single pages)` and the picks follow the sitemap order. Add a typical detail page with `extraPaths`.
-- **Test and internal pages.** A section with test or internal pages gets a slot like any other section. Check the section table in the run summary once and add such sections to `exclude`.
+- **Test and internal pages.** A section with test or internal pages gets a slot like any other section. Check the section table in the [run summary](reports.md#url-selection) once and add such sections to `exclude`.
 - **Several languages.** The language prefix is ignored for the depth too, so `/fr/products` comes before `/de/products/chairs`. Top-level pages with translated paths (`/de/kontakt`, `/fr/contact`) are separate single pages; a top-level page with the same path in several languages (`/de/faq`, `/en/faq`) forms a section of its own and gets a pick per round. On a site in two or more languages with a small `maxUrls`, the picks can be index and top-level pages in each language and no page below them. Add a typical detail page with `extraPaths`, or `exclude` a language that uses the same templates.
 - **Priority by order.** A hand-written sitemap that lists the important pages first should use `"selection": "ordered"`.
 - **Other language prefixes.** On a site with a language prefix outside the list above (`/es/...`), each such language is one section of its own and gets one URL per round. If one language is enough, `exclude` the others.

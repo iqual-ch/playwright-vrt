@@ -23,6 +23,8 @@ The run does this:
 
 The exit code is `0` when every page matches and `1` when a page fails; `2` is a configuration or runtime error. See [exit codes](docs/cli.md#exit-codes).
 
+When a run fails, open the report with `npx playwright show-report playwright-report` and see [Reading a failed run](docs/reports.md#reading-a-failed-run).
+
 The URLs and the baseline are stored in `playwright-snapshots/`. The next run with the same settings and the same CLI version reuses them and takes screenshots of the test host only.
 
 Without a reference host (`--reference` or `referenceUrl`), the baseline is taken from the test host itself. The first such run needs `--update-baseline`; later runs compare against that baseline. See [Baseline and cache](docs/baseline-and-cache.md).
