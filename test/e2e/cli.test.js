@@ -14,6 +14,8 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const CLI = path.join(REPO_ROOT, 'dist', 'src', 'cli.js');
 
 const HEADER = 'x-automated-by';
+// Written to playwright-snapshots/ when every URL got a baseline.
+const MARKER = 'baseline-complete.json';
 const HEADER_VALUE = 'iqual/playwright-vrt';
 
 // Each scenario runs Playwright twice (baseline + test) with retries; leave room for CI=true (baseline retries: 2).
@@ -66,6 +68,12 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
   assert.equal(pngs.length, 3, `three baseline snapshots: ${JSON.stringify(pngs)}`);
 
+  // Every URL got a baseline, so it is marked complete.
+  const marker = readJson(path.join(cwd, 'playwright-snapshots', MARKER));
+  assert.equal(marker.tests, 3, JSON.stringify(marker));
+  assert.ok(summaryMd.split('\n').includes('Baseline: captured in this run'), `summary.md:\n${summaryMd}`);
+  assert.deepEqual(summary.baseline, { source: 'captured', complete: true, createdAt: marker.createdAt });
+
   // Every request to either host (sitemap, pre-flight, browser) carries the automation header.
   assert.ok(reference.requests.some((r) => r.path === '/sitemap.xml'), 'the sitemap was fetched from the reference host');
   assert.ok(reference.requests.some((r) => r.path === '/de/about'), 'the reference host served /de/about');
@@ -87,6 +95,9 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   assert.equal(summary2.passed, 3, describeRun('second run', second, cwd));
   assert.equal(summary2.failed, 0, describeRun('second run', second, cwd));
   assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 3, 'no extra snapshots after the cached run');
+  assert.deepEqual(readJson(path.join(cwd, 'playwright-snapshots', MARKER)), marker, 'the cached run keeps the marker');
+  const summaryMd2 = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  assert.ok(summaryMd2.split('\n').includes(`Baseline: reused, captured ${marker.createdAt}`), `summary.md:\n${summaryMd2}`);
 
   ws.passed();
 });
@@ -179,6 +190,10 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
 
   assert.match(run.stdout, /baseline screenshot\(s\) could not be captured/, describeRun('run', run, cwd));
 
+  assertNoMarker(cwd);
+  assert.ok(summaryMd.split('\n').includes('Baseline: captured in this run, incomplete (1 without a baseline)'), `summary.md:\n${summaryMd}`);
+  assert.deepEqual(summary.baseline, { source: 'captured', complete: false });
+
   ws.passed();
 });
 
@@ -208,6 +223,7 @@ test('E: a reference URL behind a Cloudflare challenge gets no baseline and is n
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
   assert.equal(pngs.length, SITEMAP.length - 1, `one snapshot per URL minus the blocked one: ${JSON.stringify(pngs)}`);
   assert.ok(pngs.every((p) => !p.includes('contact')), `no golden for the blocked URL: ${JSON.stringify(pngs)}`);
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -227,6 +243,7 @@ test('D: when no baseline can be created at all the CLI exits 2', { timeout: TES
   );
   assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 0, 'no snapshot was written');
   assert.ok(!fs.existsSync(path.join(cwd, 'playwright-report', 'summary.json')), 'no summary for an aborted run');
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -464,6 +481,7 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
     lines.includes('<summary>sectionRotation: 6 of 20 URLs tested: 2 extra paths and 4 of the other 18 sitemap URLs in 5 sections (18 in the sitemap before include/exclude).</summary>'),
     `summary.md:\n${summaryMd}`,
   );
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -648,6 +666,10 @@ function testDurations(report) {
   };
   walk(report);
   return durations;
+}
+
+function assertNoMarker(cwd) {
+  assert.ok(!fs.existsSync(path.join(cwd, 'playwright-snapshots', MARKER)), 'a baseline with a missing URL is not marked complete');
 }
 
 function assertHeaderOnEveryRequest(requests, label) {

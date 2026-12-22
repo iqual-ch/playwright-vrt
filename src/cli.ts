@@ -235,6 +235,7 @@ async function main() {
       updateBaseline: shouldRegenerate,
       hasExplicitReference,
       headed: args.headed,
+      cliVersion: cliVersion(),
     });
 
     // Print results

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { failureBudget, recordBaselineFailures, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, failureBudget, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -335,7 +335,7 @@ test('writeSummary: the "Not tested" heading names the early stop only when ther
   const notRun = results([['https://x/a', 'passed'], ['https://x/b', 'notRun']]);
   const headings = (r: ReturnType<typeof results>) => {
     const dir = tmpDir();
-    writeSummary(dir, config, r, plan([]));
+    writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
     return fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8').split('\n').filter(l => l.startsWith('### Not tested'));
   };
   assert.deepEqual(headings(notRun), ['### Not tested']);
@@ -353,4 +353,36 @@ test('playwrightArgs: --max-failures in the test phase only, and not with failFa
     playwrightArgs({ ...base, vrtConfig: { ...config, failFast: false }, phase: 'test', tests: 12, project: 'mobile', headed: true }),
     ['test', '--config', 'pw.config.js', '--project', 'mobile', '--headed'],
   );
+});
+
+test('baselineLine names the origin and completeness of the baseline', () => {
+  assert.equal(baselineLine({ source: 'captured', complete: true, createdAt: '2026-12-01T10:00:00.000Z' }), 'Baseline: captured in this run');
+  assert.equal(baselineLine({ source: 'captured', complete: false, missing: 2 }), 'Baseline: captured in this run, incomplete (2 without a baseline)');
+  assert.equal(baselineLine({ source: 'reused', complete: true, createdAt: '2026-12-01T10:00:00.000Z' }), 'Baseline: reused, captured 2026-12-01T10:00:00.000Z');
+  assert.equal(baselineLine({ source: 'reused', complete: false }), 'Baseline: reused (incomplete or of unknown age)');
+});
+
+test('baselineLine names the viewport of a --project capture, which is never complete', () => {
+  assert.equal(baselineLine({ source: 'captured', complete: false, missing: 0, project: 'mobile' }), 'Baseline: captured in this run for mobile only');
+  assert.equal(
+    baselineLine({ source: 'captured', complete: false, missing: 2, project: 'mobile' }),
+    'Baseline: captured in this run for mobile only, incomplete (2 without a baseline)',
+  );
+});
+
+test('reusedBaseline trusts a marker only when it counts the tests of the plan, and removes any other', () => {
+  const dir = tmpDir();
+  const markerPath = path.join(dir, 'baseline-complete.json');
+  const createdAt = '2026-12-01T10:00:00.000Z';
+  fs.writeFileSync(markerPath, JSON.stringify({ createdAt, tests: 3 }));
+  assert.deepEqual(reusedBaseline(markerPath, 3), { source: 'reused', complete: true, createdAt });
+  assert.ok(fs.existsSync(markerPath));
+
+  // A run that regenerated the URLs and ended before the capture leaves a plan of another size.
+  assert.deepEqual(reusedBaseline(markerPath, 5), { source: 'reused', complete: false });
+  assert.ok(!fs.existsSync(markerPath), 'the stale marker is removed');
+  assert.deepEqual(reusedBaseline(markerPath, 5), { source: 'reused', complete: false });
+
+  fs.writeFileSync(markerPath, '{');
+  assert.deepEqual(reusedBaseline(markerPath, 3), { source: 'reused', complete: false });
 });

@@ -16,6 +16,30 @@ const __dirname = path.dirname(__filename);
 /** Playwright's JSON report in the output directory; the json reporter in playwright.config.js writes it. */
 const RESULTS_FILE = 'results.json';
 
+/**
+ * Written to playwright-snapshots/ after a baseline phase that captured every
+ * URL in every viewport. The GitHub Action saves the baseline cache only when
+ * it exists, so a partial baseline is never reused.
+ */
+export const BASELINE_MARKER = 'baseline-complete.json';
+
+interface BaselineMarker {
+  createdAt: string;
+  cliVersion?: string;
+  tests: number;
+}
+
+/** Where the baseline of the run comes from; summary.json `baseline`. */
+export interface BaselineInfo {
+  source: 'captured' | 'reused';
+  /** A complete baseline has the marker. */
+  complete: boolean;
+  createdAt?: string;
+}
+
+/** For the "Baseline:" line: the tests without a baseline, and the --project filter of the capture. */
+type BaselineState = BaselineInfo & { missing?: number; project?: string };
+
 /** Reference host: parallel. */
 const REFERENCE_PROBE = { timeout: 60_000, concurrency: 4 };
 /** Test host: sequential, so a cold site renders every page once before the timed run. */
@@ -67,6 +91,8 @@ export interface RunnerOptions {
   updateBaseline?: boolean;
   hasExplicitReference?: boolean;
   headed?: boolean;
+  /** Stored in the baseline marker. */
+  cliVersion?: string;
 }
 
 /**
@@ -104,18 +130,21 @@ export function hasExistingSnapshots(snapshotDir: string): boolean {
  * cached), then screenshot the test host and compare.
  */
 export async function runVisualTests(options: RunnerOptions): Promise<TestResults> {
-  const { config, outputDir, verbose, project, updateBaseline, headed } = options;
+  const { config, outputDir, verbose, project, updateBaseline, headed, cliVersion } = options;
 
   // Find the playwright-vrt package directory
   const packageDir = path.join(__dirname, '..');
   const playwrightConfigPath = path.join(packageDir, 'playwright.config.js');
   const snapshotDir = path.join(process.cwd(), 'playwright-snapshots');
   const planPath = path.join(snapshotDir, 'plan.json');
+  const markerPath = path.join(snapshotDir, BASELINE_MARKER);
   const urls: string[] = JSON.parse(fs.readFileSync(path.join(snapshotDir, 'urls.json'), 'utf-8'));
 
   // Check if baseline snapshots already exist (look for any .png files in snapshots)
   const hasBaseline = !updateBaseline && hasExistingSnapshots(snapshotDir);
   const previousPlan = hasBaseline ? readPlan(planPath) : undefined;
+  // The baseline is recaptured, so it is no longer complete, also when this run ends before the capture.
+  if (!hasBaseline) fs.rmSync(markerPath, { force: true });
 
   // Step 1: Pre-flight
   let plan: Plan;
@@ -126,7 +155,9 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   }
   writePlan(planPath, plan);
 
+  let baseline: BaselineState;
   if (hasBaseline) {
+    baseline = reusedBaseline(markerPath, plan.entries.length * (config.viewports?.length ?? 1));
     console.log('\n📸 Using existing baseline snapshots');
     if (verbose) {
       console.log('   (Use --update-baseline to regenerate from reference URL)');
@@ -174,6 +205,13 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
     } else {
       console.log('✓ Baseline created');
     }
+
+    const projects = project ? [project] : (config.viewports || []).map(v => v.name);
+    const expected = plan.entries.length * projects.length;
+    const missing = expected - countCaptured(baselineOutcomes, plan, projects);
+    // A --project run captures one viewport only, so its baseline is never complete.
+    const marker = !project && missing === 0 ? writeMarker(markerPath, { createdAt: new Date().toISOString(), cliVersion, tests: expected }) : undefined;
+    baseline = { source: 'captured', complete: marker !== undefined, createdAt: marker?.createdAt, missing, project };
   }
 
   console.log(`\n🧪 Testing ${config.testUrl}`);
@@ -196,7 +234,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   results.exitCode = exitCode;
   results.stoppedEarly = stoppedEarly(results, testPhaseBudget(config, tests));
 
-  writeSummary(outputDir, config, results, plan, readSelection(path.join(snapshotDir, 'selection.json')));
+  writeSummary(outputDir, config, results, plan, baseline, readSelection(path.join(snapshotDir, 'selection.json')));
 
   return results;
 }
@@ -257,6 +295,55 @@ async function preflight(
   }
 
   return plan;
+}
+
+/** Plan entries × viewports whose baseline was captured (passed or flaky). */
+function countCaptured(outcomes: TestOutcome[], plan: Plan, projects: string[]): number {
+  const captured = new Set(outcomes.filter(o => o.status === 'passed' || o.status === 'flaky').map(o => `${o.project} ${o.url}`));
+  return plan.entries.reduce((n, e) => n + projects.filter(p => captured.has(`${p} ${e.url}`)).length, 0);
+}
+
+function writeMarker(markerPath: string, marker: BaselineMarker): BaselineMarker {
+  fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2), 'utf-8');
+  return marker;
+}
+
+/**
+ * A reused baseline is complete only when its marker counts the tests of this
+ * plan. Any other marker is removed, so that it never reaches the cache.
+ */
+export function reusedBaseline(markerPath: string, tests: number): BaselineInfo {
+  const marker = readMarker(markerPath);
+  if (marker?.tests !== tests) {
+    fs.rmSync(markerPath, { force: true });
+    return { source: 'reused', complete: false };
+  }
+  return { source: 'reused', complete: true, createdAt: marker.createdAt };
+}
+
+function readMarker(markerPath: string): BaselineMarker | undefined {
+  try {
+    const marker = JSON.parse(fs.readFileSync(markerPath, 'utf-8'));
+    return typeof marker?.createdAt === 'string' ? marker : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The "Baseline:" line of summary.md. */
+export function baselineLine(baseline: BaselineState): string {
+  if (baseline.source === 'captured' && baseline.project) {
+    const missing = baseline.missing ? `, incomplete (${baseline.missing} without a baseline)` : '';
+    return `Baseline: captured in this run for ${baseline.project} only${missing}`;
+  }
+  if (baseline.source === 'captured') {
+    return baseline.complete
+      ? 'Baseline: captured in this run'
+      : `Baseline: captured in this run, incomplete (${baseline.missing ?? 0} without a baseline)`;
+  }
+  return baseline.complete
+    ? `Baseline: reused, captured ${baseline.createdAt}`
+    : 'Baseline: reused (incomplete or of unknown age)';
 }
 
 function readPlan(planPath: string): Plan | undefined {
@@ -609,7 +696,14 @@ function codeCell(text: string): string {
   return `${fence}${pad}${text.replace(/\|/g, '\\|')}${pad}${fence}`;
 }
 
-export function writeSummary(outputDir: string, config: VRTConfig, results: TestResults, plan: Plan, selection?: SelectionInfo): void {
+export function writeSummary(
+  outputDir: string,
+  config: VRTConfig,
+  results: TestResults,
+  plan: Plan,
+  baseline: BaselineState,
+  selection?: SelectionInfo,
+): void {
   fs.mkdirSync(outputDir, { recursive: true });
 
   const failed = results.outcomes.filter(o => o.status === 'failed' && !o.noBaseline);
@@ -624,6 +718,8 @@ export function writeSummary(outputDir: string, config: VRTConfig, results: Test
   lines.push('');
   lines.push(`Reference: ${config.referenceUrl}  `);
   lines.push(`Test: ${config.testUrl}`);
+  lines.push('');
+  lines.push(baselineLine(baseline));
   lines.push('');
   if (stop) {
     lines.push(`**Stopped early: ${stop.failedUrls} of ${stop.totalUrls} URLs failed; ${stop.notTested.length} not tested.** ${FAIL_FAST_HINT}`, '');
@@ -672,6 +768,7 @@ export function writeSummary(outputDir: string, config: VRTConfig, results: Test
     notRun: results.notRun,
     total: results.total,
     stoppedEarly: results.stoppedEarly,
+    baseline: { source: baseline.source, complete: baseline.complete, createdAt: baseline.createdAt },
     outcomes: results.outcomes,
     preflightNotes: noted.map(e => ({ url: e.url, notes: e.notes })),
     selection,
