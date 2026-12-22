@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
 import * as fs from 'fs';
-import micromatch from 'micromatch';
 import { chromium } from 'playwright';
 import type { VRTConfig } from './config.js';
+import { filterURLs } from './filter.js';
 import { readSitemaps, type SitemapProblem } from './sitemap.js';
 import { countCandidates, extraPathsWarning, resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
 
@@ -144,42 +144,6 @@ async function crawlWebsite(
   }
 
   return Array.from(urls);
-}
-
-function filterURLs(urls: string[], baseUrl: string, include: string[], exclude: string[]): string[] {
-  return urls.filter((url) => {
-    // Convert URL to path for pattern matching; a sitemap entry that is not an absolute URL cannot be tested.
-    let urlObj: URL;
-    try {
-      urlObj = new URL(url);
-    } catch {
-      return false;
-    }
-    const path = urlObj.pathname + urlObj.search;
-
-    // Filter URLs that don't match the reference URL domain
-    const baseObj = new URL(baseUrl);
-    if (urlObj.hostname !== baseObj.hostname) {
-      return false;
-    }
-
-    // Also match against full URL for more flexibility
-    const fullUrl = url;
-
-    // Check if excluded
-    if (exclude.length > 0) {
-      if (micromatch.isMatch(path, exclude, {bash: true})) {
-        return false;
-      }
-    }
-
-    // Check if included
-    if (include.length > 0) {
-      return micromatch.isMatch(path, include, {bash: true});
-    }
-
-    return true;
-  });
 }
 
 export function saveURLs(urls: string[], filepath: string): void {
