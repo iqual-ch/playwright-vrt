@@ -16,7 +16,7 @@ const CLI = path.join(REPO_ROOT, 'dist', 'src', 'cli.js');
 const HEADER = 'x-automated-by';
 const HEADER_VALUE = 'iqual/playwright-vrt';
 
-// Each scenario runs Playwright twice (baseline + test) with retries; leave room for CI=true (retries: 2).
+// Each scenario runs Playwright twice (baseline + test) with retries; leave room for CI=true (baseline retries: 2).
 const TEST_TIMEOUT = 240_000;
 const CLI_TIMEOUT = 210_000;
 // IMAGES_TIMEOUT in tests/vrt.spec.js
@@ -99,8 +99,11 @@ test('B: a page that renders differently on the test host fails with a visual di
   const ws = keepOnFailure(t, cwd);
   const changedUrl = `${reference.origin}/de/about`;
 
-  const run = await runCli(cwd);
+  // CI=true: the test phase still retries a failed comparison only once.
+  const run = await runCli(cwd, { env: { CI: 'true' } });
   assert.equal(run.code, 1, describeRun('run', run, cwd));
+  const attempts = testAttempts(readJson(path.join(cwd, 'playwright-report', 'results.json')), changedUrl);
+  assert.equal(attempts, 2, `the changed URL is compared twice in the test phase\n${describeRun('run', run, cwd)}`);
 
   const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
   assert.match(summaryMd, /### Visual differences/, `summary.md:\n${summaryMd}`);
@@ -137,8 +140,11 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   const ws = keepOnFailure(t, cwd);
   const brokenUrl = `${reference.origin}/de/contact`;
 
-  const run = await runCli(cwd);
+  // CI=true: the baseline phase keeps two retries.
+  const run = await runCli(cwd, { env: { CI: 'true' } });
   assert.equal(run.code, 1, describeRun('run', run, cwd));
+  const referenceLoads = reference.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document').length;
+  assert.equal(referenceLoads, 3, `three page loads of the broken URL on the reference host\n${describeRun('run', run, cwd)}`);
 
   const plan = readJson(path.join(cwd, 'playwright-snapshots', 'plan.json'));
   const broken = plan.entries.find((e) => e.url === brokenUrl);
@@ -580,6 +586,18 @@ function listPngs(dir) {
   };
   walk(dir);
   return out;
+}
+
+/** Number of attempts of the test of a URL in a Playwright JSON report. */
+function testAttempts(report, url) {
+  let attempts;
+  const walk = (suite) => {
+    for (const child of suite.suites || []) walk(child);
+    for (const spec of suite.specs || []) if (spec.title === `VRT: ${url}`) attempts = spec.tests[0].results.length;
+  };
+  walk(report);
+  assert.ok(attempts !== undefined, `results.json has a test for ${url}`);
+  return attempts;
 }
 
 /** Durations (ms) of every test attempt in a Playwright JSON report. */
