@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { unavailableReason, effectiveCap, clipHeight } from '../../tests/capture.js';
+import { unavailableReason, effectiveCap, clipHeight, captureTimeout } from '../../tests/capture.js';
 
 test('unavailableReason: a challenge, 401, 429 and 5xx make the reference unavailable', () => {
   assert.equal(unavailableReason(403, { 'cf-mitigated': 'challenge' }), 'Cloudflare challenge (HTTP 403)');
@@ -37,4 +37,13 @@ test('clipHeight: the page height, at least the viewport, at most the cap', () =
   assert.equal(clipHeight(1080, 60000, 3000), 3000);
   // A cap below the viewport height wins.
   assert.equal(clipHeight(1080, 5000, 1000), 1000);
+});
+
+test('captureTimeout: 30 s up to a clip of 10,000 px, 60 s above', () => {
+  assert.equal(captureTimeout(1080), 30_000);
+  assert.equal(captureTimeout(9900), 30_000);
+  assert.equal(captureTimeout(10_000), 30_000);
+  assert.equal(captureTimeout(10_001), 60_000);
+  assert.equal(captureTimeout(16_000), 60_000);
+  assert.equal(captureTimeout(60_000), 60_000);
 });

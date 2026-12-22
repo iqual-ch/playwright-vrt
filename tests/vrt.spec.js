@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { hostPatternToRegExp, hostPatternToUrlPatterns } from './host-pattern.js';
-import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight } from './capture.js';
+import { REFERENCE_UNAVAILABLE, unavailableReason, DEFAULT_MAX_CAPTURE_HEIGHT, effectiveCap, clipHeight, captureTimeout } from './capture.js';
 
 // ESM equivalent of __dirname
 const __filename = fileURLToPath(import.meta.url);
@@ -65,6 +65,8 @@ const IMAGES_TIMEOUT = 10_000;
 const SCROLL_STEP_DELAY = 150;
 const MAX_SCROLL_STEPS = 80;
 const WARMUP_CAPTURE_TIMEOUT = 10_000;
+// Test timeout when the capture gets 60 s; the 120 s of playwright.config.js are for a 30 s capture.
+const TALL_TEST_TIMEOUT = 150_000;
 
 // Add the headers and abort blocked hosts via CDP; page.route() would disable the HTTP cache.
 test.beforeEach(async ({ page }) => {
@@ -128,13 +130,14 @@ for (const entry of entries) {
       fullPage: true,
       animations: 'disabled',
       stylePath,
-      timeout: 30_000,
+      timeout: captureTimeout(clip.height),
       mask: maskSelectors.map((selector) => page.locator(selector)),
       maskColor: '#FF00FF',
     };
     if (threshold.maxDiffPixels !== undefined) screenshotOptions.maxDiffPixels = threshold.maxDiffPixels;
     if (threshold.maxDiffPixelRatio !== undefined) screenshotOptions.maxDiffPixelRatio = threshold.maxDiffPixelRatio;
     if (threshold.threshold !== undefined) screenshotOptions.threshold = threshold.threshold;
+    if (screenshotOptions.timeout > 30_000) test.setTimeout(TALL_TEST_TIMEOUT);
 
     try {
       await expect(page).toHaveScreenshot({ ...screenshotOptions, clip });

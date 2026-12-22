@@ -49,3 +49,15 @@ export function effectiveCap(cap, width) {
 export function clipHeight(viewportHeight, pageHeight, cap) {
   return Math.min(Math.max(viewportHeight, pageHeight), cap);
 }
+
+/** Clip height above which a capture gets more time. */
+const TALL_CAPTURE = 10_000;
+
+/**
+ * Timeout of toHaveScreenshot for a clip of this height: on the diff path
+ * the stability loop captures a tall page twice and compares it three times.
+ * @param {number} height
+ */
+export function captureTimeout(height) {
+  return height > TALL_CAPTURE ? 60_000 : 30_000;
+}
