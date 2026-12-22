@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parsePlaywrightResults, readPhaseResults } from '../../src/runner.js';
+import { languagesLine, parsePlaywrightResults, readPhaseResults, selectionLines, type SelectionInfo } from '../../src/runner.js';
 
 function writeResults(outputDir: string, report: any): void {
   fs.writeFileSync(path.join(outputDir, 'results.json'), JSON.stringify(report), 'utf-8');
@@ -198,5 +198,56 @@ test('readPhaseResults names the error Playwright reported outside a test', () =
   assert.throws(
     () => readPhaseResults(outputDir, 'test', 1),
     { message: 'Playwright ended with exit code 1 in the test phase although no test failed: worker teardown timed out.' },
+  );
+});
+
+const SELECTION: SelectionInfo = {
+  strategy: 'sectionRotation',
+  source: 'sitemap',
+  total: 105,
+  filtered: 105,
+  sections: [{ section: '/', total: 2, picked: 2 }, { section: '/news', total: 103, picked: 23 }],
+};
+
+test('selectionLines without languages are the lines of 0.8', () => {
+  assert.deepEqual(selectionLines(SELECTION), [
+    '', '### URL selection', '',
+    '<details>',
+    '<summary>sectionRotation: 25 of the 105 sitemap URLs in 2 sections tested (105 in the sitemap before include/exclude).</summary>',
+    '',
+    '| Section | Picked | URLs |',
+    '|---|---:|---:|',
+    '| `/` | 2 | 2 |',
+    '| `/news` | 23 | 103 |',
+    '',
+    '</details>',
+  ]);
+});
+
+test('selectionLines put the language table, main language first, before the section table', () => {
+  const languages = [{ language: 'de', total: 60, picked: 22 }, { language: 'fr', total: 45, picked: 3 }];
+  assert.deepEqual(selectionLines({ ...SELECTION, languages }), [
+    '', '### URL selection', '',
+    '<details>',
+    '<summary>sectionRotation: 25 of the 105 sitemap URLs in 2 sections tested (105 in the sitemap before include/exclude).</summary>',
+    '',
+    '| Language | Picked | URLs |',
+    '|---|---:|---:|',
+    '| `de` (main) | 22 | 60 |',
+    '| `fr` | 3 | 45 |',
+    '',
+    '| Section | Picked | URLs |',
+    '|---|---:|---:|',
+    '| `/` | 2 | 2 |',
+    '| `/news` | 23 | 103 |',
+    '',
+    '</details>',
+  ]);
+});
+
+test('languagesLine names the main language first', () => {
+  assert.equal(
+    languagesLine([{ language: 'de', total: 60, picked: 22 }, { language: 'fr', total: 45, picked: 3 }]),
+    'de 22 of 60 (main), fr 3 of 45',
   );
 });

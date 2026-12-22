@@ -9,6 +9,7 @@ import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
 import { buildPlan, pathOf, probeHost, type HostProbe, type Plan } from './preflight.js';
 import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat, type SelectionStrategy } from './select.js';
+import type { LanguageStat } from './languages.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -452,6 +453,8 @@ export interface SelectionInfo {
   filtered: number;
   /** URLs and picks per section; the extra paths form the section "(extra paths)". */
   sections: SectionStat[];
+  /** URLs and picks per language, main language first; only on a site in several languages. */
+  languages?: LanguageStat[];
 }
 
 function readSelection(file: string): SelectionInfo | undefined {
@@ -495,12 +498,21 @@ export function selectionLines(selection: SelectionInfo): string[] {
     '<details>',
     `<summary>${selectionSentence(selection)}</summary>`,
     '',
-    '| Section | Picked | URLs |',
-    '|---|---:|---:|',
   ];
+  if (selection.languages) {
+    lines.push('| Language | Picked | URLs |', '|---|---:|---:|');
+    selection.languages.forEach((l, i) => lines.push(`| ${codeCell(l.language)}${i === 0 ? ' (main)' : ''} | ${l.picked} | ${l.total} |`));
+    lines.push('');
+  }
+  lines.push('| Section | Picked | URLs |', '|---|---:|---:|');
   for (const s of selection.sections) lines.push(`| ${codeCell(s.section)} | ${s.picked} | ${s.total} |`);
   lines.push('', '</details>');
   return lines;
+}
+
+/** The picks per language for the console: "de 22 of 60 (main), fr 3 of 45". */
+export function languagesLine(languages: LanguageStat[]): string {
+  return languages.map((l, i) => `${l.language} ${l.picked} of ${l.total}${i === 0 ? ' (main)' : ''}`).join(', ');
 }
 
 function plural(n: number, word: string): string {

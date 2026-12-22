@@ -351,7 +351,8 @@ test('J: sectionRotation picks the homepage, language roots and section index pa
     { section: '(single pages)', total: 2, picked: 1 },
   ];
   const selection = readJson(path.join(cwd, 'playwright-snapshots', 'selection.json'));
-  assert.deepEqual(selection, { strategy: 'sectionRotation', source: 'sitemap', total: 18, filtered: 18, sections });
+  const languages = [{ language: 'de', total: 17, picked: 5 }, { language: 'fr', total: 1, picked: 1 }];
+  assert.deepEqual(selection, { strategy: 'sectionRotation', source: 'sitemap', total: 18, filtered: 18, sections, languages });
 
   const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
   assert.equal(summary.passed, 6, describeRun('first run', first, cwd));
@@ -457,6 +458,95 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
   );
 
   ws.passed();
+});
+
+// German pages in the sitemap, each with its French translation as hreflang alternate on the same host,
+// an x-default and an English translation on another host.
+const LANGUAGE_PATHS = ['', '/products', '/products/p1', '/products/p2', '/products/p3', '/products/p4', '/news', '/news/n1', '/news/n2'];
+
+function languageSite() {
+  const pages = Object.fromEntries(LANGUAGE_PATHS.flatMap((p) => [`/de${p}`, `/fr${p}`]).map((p) => [p, 'page.html']));
+  const alternates = Object.fromEntries(LANGUAGE_PATHS.map((p) => [`/de${p}`, [
+    ['de', `/de${p}`], ['fr', `/fr${p}`], ['x-default', '/'], ['en', `https://b.example/en${p}`],
+  ]]));
+  return startSite({ pages, sitemap: LANGUAGE_PATHS.map((p) => `/de${p}`), alternates });
+}
+
+test('Q: hreflang alternates on the same host are tested, weighted per language; the cached run keeps the language table; a site in one language has none', { timeout: TEST_TIMEOUT }, async (t) => {
+  const reference = await languageSite();
+  const site = await languageSite();
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { maxUrls: 6 });
+  const ws = keepOnFailure(t, cwd);
+  const urlsPath = path.join(cwd, 'playwright-snapshots', 'urls.json');
+
+  const first = await runCli(cwd);
+  assert.equal(first.code, 0, describeRun('first run', first, cwd));
+
+  // 9 German <loc> do not fit into 6 slots: 5 German, then the French root from the alternates.
+  const expected = ['/de', '/de/products', '/de/products/p1', '/de/news', '/de/news/n1', '/fr'].map((p) => `${reference.origin}${p}`);
+  assert.deepEqual(readJson(urlsPath), expected, describeRun('first run', first, cwd));
+  assert.ok(first.stdout.split('\n').includes('  Languages: de 5 of 9 (main), fr 1 of 9'), describeRun('first run', first, cwd));
+  assert.ok(!reference.requests.some((r) => r.path === '/' || r.path.startsWith('/en')), 'x-default and the other host are not tested');
+
+  const languages = [{ language: 'de', total: 9, picked: 5 }, { language: 'fr', total: 9, picked: 1 }];
+  const selection = readJson(path.join(cwd, 'playwright-snapshots', 'selection.json'));
+  assert.deepEqual(selection, {
+    strategy: 'sectionRotation',
+    source: 'sitemap',
+    total: 18,
+    filtered: 18,
+    sections: [
+      { section: '/', total: 2, picked: 2 },
+      { section: '/products', total: 10, picked: 2 },
+      { section: '/news', total: 6, picked: 2 },
+    ],
+    languages,
+  });
+
+  const tableLines = [
+    '<summary>sectionRotation: 6 of the 18 sitemap URLs in 3 sections tested (18 in the sitemap before include/exclude).</summary>',
+    '| Language | Picked | URLs |',
+    '| `de` (main) | 5 | 9 |',
+    '| `fr` | 1 | 9 |',
+    '| `/products` | 2 | 10 |',
+  ];
+  const assertSummary = (label) => {
+    const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+    assert.deepEqual(summary.selection, selection, label);
+    assert.equal(summary.passed, 6, label);
+    const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+    for (const line of tableLines) {
+      assert.ok(summaryMd.split('\n').includes(line), `${label}: summary.md has the line ${JSON.stringify(line)}:\n${summaryMd}`);
+    }
+  };
+  assertSummary('first run');
+
+  // Cached run: same URLs, and the summary still has the language table.
+  const second = await runCli(cwd);
+  assert.equal(second.code, 0, describeRun('second run', second, cwd));
+  assert.match(second.stdout, /Using cached URLs from previous run/, describeRun('second run', second, cwd));
+  assert.deepEqual(readJson(urlsPath), expected);
+  assertSummary('second run');
+
+  // A site in one language whose alternates name its own pages: no language line, field or table.
+  const own = Object.fromEntries(LANGUAGE_PATHS.map((p) => [`/de${p}`, [['de', `/de${p}`], ['x-default', `/de${p}`]]]));
+  const pages = Object.fromEntries(LANGUAGE_PATHS.map((p) => [`/de${p}`, 'page.html']));
+  const oneReference = await startSite({ pages, sitemap: LANGUAGE_PATHS.map((p) => `/de${p}`), alternates: own });
+  const oneSite = await startSite({ pages, sitemap: LANGUAGE_PATHS.map((p) => `/de${p}`), alternates: own });
+  t.after(() => Promise.all([oneReference.close(), oneSite.close()]));
+  const oneCwd = makeWorkspace(oneReference.origin, oneSite.origin, { maxUrls: 3 });
+  const oneWs = keepOnFailure(t, oneCwd);
+  const one = await runCli(oneCwd);
+  assert.equal(one.code, 0, describeRun('one language', one, oneCwd));
+  assert.ok(!one.stdout.split('\n').some((line) => line.startsWith('  Languages:')), describeRun('one language', one, oneCwd));
+  const oneSelection = readJson(path.join(oneCwd, 'playwright-snapshots', 'selection.json'));
+  assert.ok(!('languages' in oneSelection), JSON.stringify(oneSelection));
+  assert.ok(!('languages' in readJson(path.join(oneCwd, 'playwright-report', 'summary.json')).selection));
+  assert.ok(!fs.readFileSync(path.join(oneCwd, 'playwright-report', 'summary.md'), 'utf-8').includes('| Language |'));
+
+  ws.passed();
+  oneWs.passed();
 });
 
 test('R: when the Playwright process of the test phase dies without results the CLI exits 2', { timeout: TEST_TIMEOUT }, async (t) => {

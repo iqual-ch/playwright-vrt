@@ -5,7 +5,7 @@ import * as fs from 'fs';
 import { fileURLToPath } from 'url';
 import { loadConfig, mergeConfig, validateConfig, computeConfigHash, type CLIOptions, type VRTConfig } from './config.js';
 import { collectURLs } from './collect.js';
-import { runVisualTests, printResults, type SelectionInfo } from './runner.js';
+import { runVisualTests, printResults, languagesLine, type SelectionInfo } from './runner.js';
 import { countExtraPaths } from './select.js';
 import { ensureBrowserInstalled } from './browser.js';
 import { createHash } from 'crypto';
@@ -196,6 +196,7 @@ async function main() {
       console.log(`  Source: ${urlResult.source}`);
       const sections = urlResult.sections.length - (extra ? 1 : 0);
       console.log(`  Selection: ${urlResult.strategy}, ${sections} section${sections === 1 ? '' : 's'}${extra ? `, ${extra} extra path${extra === 1 ? '' : 's'}` : ''}`);
+      if (urlResult.languages) console.log(`  Languages: ${languagesLine(urlResult.languages)}`);
       if (args.verbose) {
         for (const s of urlResult.sections) console.log(`    ${s.section}: ${s.picked}/${s.total}`);
       }
@@ -210,6 +211,7 @@ async function main() {
         total: urlResult.total,
         filtered: urlResult.filtered,
         sections: urlResult.sections,
+        languages: urlResult.languages,
       };
       fs.writeFileSync(path.join(snapshotDir, 'selection.json'), JSON.stringify(selection, null, 2), 'utf-8');
 
