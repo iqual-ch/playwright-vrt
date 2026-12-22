@@ -70,7 +70,7 @@ npx @iqual/playwright-vrt run --test https://staging.example.com
   - the [browser install](how-it-works.md#browser-install) failed or timed out, or Chromium cannot start;
   - `No baseline snapshots found and no reference URL provided`: no reference host, no valid cache and no `--update-baseline`;
   - `No URLs found to test`;
-  - `Baseline could not be created for any URL on <host>`: every baseline capture on the reference host failed;
+  - the [run is invalid](how-it-works.md#invalid-run): no URL got a baseline, or the reference failed for too many URLs. This run writes a summary;
   - `Playwright ended with exit code <n> without results in the <phase> phase`: Playwright ran no test, or its process ended before it wrote its report, for example because it was killed;
   - `Playwright ended with exit code <n> in the test phase although no test failed`: an error outside a test, such as a failed teardown; the message names it;
   - any other error.

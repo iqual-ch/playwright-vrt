@@ -26,7 +26,7 @@ npm run dev -- run --config playwright-vrt.config.json
 ## Project layout
 
 - `src/`: the CLI. `cli.ts` reads the options and checks the cache, `config.ts` has the config keys, defaults and validation, `collect.ts` and `select.ts` collect and select the URLs, `preflight.ts` and `runner.ts` run pre-flight and Playwright and write the summary, `browser.ts` installs Chromium and checks that it starts.
-- `tests/`: the Playwright spec `vrt.spec.js`, `vrt.css` and `host-pattern.js`. They are shipped in the package and run in the user's working directory. A change to `tests/vrt.spec.js` regenerates every user's cache.
+- `tests/`: the Playwright spec `vrt.spec.js` with its helpers `capture.js` and `host-pattern.js`, and `vrt.css`. They are shipped in the package and run in the user's working directory. A change to `tests/vrt.spec.js` regenerates every user's cache.
 - `playwright.config.js`: the Playwright config shipped in the package.
 - `test/unit/` and `test/e2e/`: the tests of this repository.
 - `action.yml`: the GitHub Action.

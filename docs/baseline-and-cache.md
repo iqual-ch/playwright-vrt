@@ -32,6 +32,7 @@ Each run compares `.cache-hash.json` with the current CLI version, config and te
 With a valid cache the reference host gets no request for the URLs whose pre-flight result is stored in `plan.json`. The stored list (`playwright-snapshots/urls.json`) is reused, so the [URL selection](url-selection.md) only runs again when the cache is regenerated.
 
 - A URL whose baseline capture failed stays without a baseline until the cache is regenerated.
+- The baseline of an [invalid run](how-it-works.md#invalid-run) is not reused. The next run keeps the stored URLs, but checks the reference host again and captures the baseline again.
 - A baseline created with `--project` exists for that viewport only. A later cached run without `--project` fails the other viewports with `A snapshot doesn't exist at ...`.
 
 ## When the cache is regenerated

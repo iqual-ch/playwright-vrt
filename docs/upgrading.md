@@ -8,6 +8,10 @@ This page lists, newest first, the changes of each release that alter behaviour 
 - **Early stop.** From 10 tests on, the test phase stops once 30 % of them failed. The run ends with exit code 1 and lists the rest as "Not tested". Set `"failFast": false` to compare every URL. See [Early stop](how-it-works.md#early-stop).
 - **Browser install.** The run downloads only the headless shell of Chromium, or the full Chromium with `--headed`, and installs system libraries only in CI and only when Chromium cannot start. Runners no longer get Playwright's font packages, so text the runner has no font for may look different from 0.8. Outside CI a missing library stops the run with the command to run, instead of calling `sudo`. See [Browser install](how-it-works.md#browser-install).
 - **Baseline cache in the GitHub Action.** The action saves a complete baseline also when the comparison fails, so "Re-run failed jobs" compares against the same baseline. An incomplete baseline is no longer saved. See [Baseline cache](github-action.md#baseline-cache).
+- **Tall pages.** Pages taller than 16,000 px are compared on their first 16,000 px only, and their baseline images are shorter than before. See [`maxCaptureHeight`](how-it-works.md#capture-height).
+- **Reference unavailable.** A reference page that answers with 5xx, 401 or 429, or with a Cloudflare challenge that only the browser sees, no longer becomes the baseline. The URL fails as "Reference unavailable", also when the test host answers with the same error page. A run that compared two error pages and passed now fails. `exclude` such URLs, or set the `Authorization` header for basic auth. See [Baseline capture](how-it-works.md#baseline-capture).
+- **Invalid run.** When the reference fails for 30 % of the tests (from 10 tests on, unless `failFast` is `false`) or for every test, nothing is compared and the run ends with exit code 2. See [Invalid run](how-it-works.md#invalid-run).
+- **Summary.** Screenshot timeouts and unstable pages are listed under "Capture failed on the test host" instead of "Visual differences".
 
 ## 0.8.1
 
