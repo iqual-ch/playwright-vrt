@@ -3,9 +3,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import zlib from 'node:zlib';
 import type { AddressInfo } from 'node:net';
-import { collectFromSitemap } from '../../src/collect.js';
+import { collectFromSitemap as readEntries } from '../../src/collect.js';
 
 // These tests pin how the sitemap is read, whatever reads it.
+
+/** The locs of the entries that collectFromSitemap reads. */
+async function collectFromSitemap(...args: Parameters<typeof readEntries>): Promise<string[]> {
+  return (await readEntries(...args)).map(entry => entry.loc);
+}
 
 interface Reply { status?: number; headers?: Record<string, string>; body?: string | Buffer }
 type Route = Reply | ((req: http.IncomingMessage, hit: number) => Reply);
@@ -116,6 +121,18 @@ test('collectFromSitemap: hreflang alternates are not in the list', async (t) =>
     + '<xhtml:link rel="alternate" hreflang="de" href="https://a.example/de/x"/>'
     + '<xhtml:link rel="alternate" hreflang="fr" href="https://a.example/fr/x"/></url>');
   assert.deepEqual(await read(t, xml), ['https://a.example/de/x']);
+});
+
+test('collectFromSitemap: returns the entries with their alternates', async (t) => {
+  const xml = urlset('<url><loc>https://a.example/de/x</loc>'
+    + '<xhtml:link rel="alternate" hreflang="de" href="https://a.example/de/x"/>'
+    + '<xhtml:link rel="alternate" hreflang="fr" href="https://a.example/fr/x"/></url>');
+  const host = await serve(t, () => ({ '/sitemap.xml': { body: xml } }));
+  assert.deepEqual(await readEntries(host.origin, '/sitemap.xml', {}), [{
+    loc: 'https://a.example/de/x',
+    alternates: [{ hreflang: 'de', href: 'https://a.example/de/x' }, { hreflang: 'fr', href: 'https://a.example/fr/x' }],
+    source: 0,
+  }]);
 });
 
 test('collectFromSitemap: reads a body with Content-Encoding gzip', async (t) => {

@@ -3,9 +3,9 @@
 import * as fs from 'fs';
 import { chromium } from 'playwright';
 import type { VRTConfig } from './config.js';
-import { filterURLs } from './filter.js';
-import { readSitemaps, type SitemapProblem } from './sitemap.js';
-import { countCandidates, extraPathsWarning, resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
+import { selectWithLanguages, type LanguageEntry, type LanguageStat } from './languages.js';
+import { readSitemaps, type SitemapEntry, type SitemapProblem } from './sitemap.js';
+import { countCandidates, extraPathsWarning, type SectionStat, type SelectionStrategy } from './select.js';
 
 export interface URLCollectionResult {
   urls: string[];
@@ -14,49 +14,45 @@ export interface URLCollectionResult {
   filtered: number;
   strategy: SelectionStrategy;
   sections: SectionStat[];
+  /** URLs and picks per language, main language first; only on a site in several languages. */
+  languages?: LanguageStat[];
 }
 
 export async function collectURLs(config: VRTConfig): Promise<URLCollectionResult> {
-  let urls: string[] = [];
+  let entries: LanguageEntry[];
   let source: 'sitemap' | 'crawl' = 'sitemap';
   const headers = config.extraHTTPHeaders || {};
 
   // Try sitemap first
   try {
-    urls = await collectFromSitemap(config.referenceUrl, config.sitemapPath || '/sitemap.xml', headers);
+    entries = await collectFromSitemap(config.referenceUrl, config.sitemapPath || '/sitemap.xml', headers);
   } catch (error) {
     console.warn(`⚠️ Sitemap fetch failed (${error instanceof Error ? error.message : error}), falling back to crawler`);
-    // Fallback to crawling
-    urls = await crawlWebsite(config.referenceUrl, config.crawlOptions, headers);
+    // Fallback to crawling; crawled URLs have no alternates.
+    const urls = await crawlWebsite(config.referenceUrl, config.crawlOptions, headers);
+    entries = urls.map(loc => ({ loc, alternates: [], source: 0 }));
     source = 'crawl';
   }
 
-  const totalUrls = urls.length;
-
-  // Filter URLs
-  urls = filterURLs(urls, config.referenceUrl, config.include || ['*'], config.exclude || []);
-
-  // Remove duplicate URLs but keep order
-  urls = Array.from(new Set(urls));
-
-  // Limit to maxUrls
-  const extra = resolvePaths(config.extraPaths || [], config.referenceUrl);
-  const maxUrls = config.maxUrls || 25;
-  const selection = selectWithExtraPaths(urls, extra, maxUrls, config.selection || 'sectionRotation');
-  const warning = extraPathsWarning(selection.sections, maxUrls);
+  // Filter and pick up to maxUrls, per language on a site in several languages.
+  const selection = selectWithLanguages(entries, config);
+  for (const warning of selection.warnings) console.warn(warning);
+  const warning = extraPathsWarning(selection.sections, config.maxUrls || 25);
   if (warning) console.warn(warning);
 
   return {
     urls: selection.urls,
     source,
-    total: totalUrls,
+    total: selection.total,
     filtered: countCandidates(selection.sections),
     strategy: selection.strategy,
     sections: selection.sections,
+    ...(selection.languages ? { languages: selection.languages } : {}),
   };
 }
 
-export async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<string[]> {
+/** The entries of the sitemap with their hreflang alternates; throws when no entry can be read. */
+export async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<SitemapEntry[]> {
   const sitemapUrl = new URL(sitemapPath, baseUrl).toString();
   const { entries, problems } = await readSitemaps([sitemapUrl], { headers, referenceHost: new URL(baseUrl).hostname });
 
@@ -66,7 +62,7 @@ export async function collectFromSitemap(baseUrl: string, sitemapPath: string, h
   // The run goes on with what was read.
   for (const problem of problems) console.warn(`⚠️ Sitemap incomplete: ${describeProblem(problem)}`);
 
-  return entries.map(entry => entry.loc);
+  return entries;
 }
 
 function describeProblem(problem: SitemapProblem): string {
