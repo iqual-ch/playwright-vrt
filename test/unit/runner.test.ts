@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, describeFailure, failureBudget, noBaselineKind, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, invalidResults, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -435,6 +435,7 @@ test('playwrightArgs: --max-failures in the test phase only, and not with failFa
   assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 12 }), ['test', '--config', 'pw.config.js', '--max-failures', '4']);
   assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 9 }), ['test', '--config', 'pw.config.js']);
   assert.deepEqual(playwrightArgs({ ...base, phase: 'baseline', tests: 12 }), ['test', '--config', 'pw.config.js']);
+  assert.deepEqual(playwrightArgs({ ...base, phase: 'baseline', tests: 12, maxFailures: 2 }), ['test', '--config', 'pw.config.js', '--max-failures', '2']);
   assert.deepEqual(
     playwrightArgs({ ...base, vrtConfig: { ...config, failFast: false }, phase: 'test', tests: 12, project: 'mobile', headed: true }),
     ['test', '--config', 'pw.config.js', '--project', 'mobile', '--headed'],
@@ -471,4 +472,108 @@ test('reusedBaseline trusts a marker only when it counts the tests of the plan, 
 
   fs.writeFileSync(markerPath, '{');
   assert.deepEqual(reusedBaseline(markerPath, 3), { source: 'reused', complete: false });
+});
+
+// Ten URLs: two unavailable, one capture failure, one missing extra path, one stopped, five captured.
+function invalidPlan(): Plan {
+  const reasons: Record<string, Partial<Plan['entries'][number]>> = {
+    a: { referenceBlocked: 'reference unavailable: Cloudflare challenge (HTTP 403)', baselineFailed: { desktop: 'reference unavailable: Cloudflare challenge (HTTP 403)' } },
+    b: { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } },
+    c: { baselineFailed: { desktop: 'screenshot timeout after 30 s' } },
+    d: { referenceBlocked: 'extra path not found on the reference host (HTTP 404)', baselineFailed: { desktop: 'extra path not found on the reference host (HTTP 404)' } },
+    e: { baselineFailed: { desktop: 'baseline capture did not finish' } },
+  };
+  return plan('abcdefghij'.split('').map(x => ({ url: `https://x/${x}`, path: `/${x}`, ...reasons[x] })));
+}
+
+test('referenceFailures counts unavailable references and failed captures, not missing config pages or unfinished captures', () => {
+  assert.equal(referenceFailures(invalidPlan(), ['desktop']), 3);
+  assert.equal(referenceFailures(invalidPlan(), ['mobile']), 0);
+});
+
+test('invalidResults: the tests whose reference or capture failed are failed, the others were not compared', () => {
+  const r = invalidResults(invalidPlan(), ['desktop']);
+  assert.deepEqual({ failed: r.failed, notRun: r.notRun, passed: r.passed, total: r.total }, { failed: 4, notRun: 6, passed: 0, total: 10 });
+  assert.equal(r.outcomes.find(o => o.url === 'https://x/e')?.status, 'notRun');
+  assert.deepEqual(r.invalid, {
+    referenceFailed: 3,
+    total: 10,
+    reasons: {
+      'reference unavailable: Cloudflare challenge (HTTP 403)': 1,
+      'reference unavailable: HTTP 503': 1,
+      'screenshot timeout after 30 s': 1,
+      'extra path not found on the reference host (HTTP 404)': 1,
+      'baseline capture did not finish': 1,
+    },
+  });
+  assert.equal(invalidSentence(r), 'Run invalid: no baseline for 5 of 10 URLs (2 reference unavailable, 1 capture failed, 1 not found, 1 not captured). Nothing was compared.');
+});
+
+test('invalidSentence counts tests, not URLs, with several viewports', () => {
+  const p = plan(['a', 'b'].map(x => ({ url: `https://x/${x}`, path: `/${x}`, baselineFailed: { desktop: 'reference unavailable: HTTP 503', mobile: 'reference unavailable: HTTP 503' } })));
+  assert.equal(invalidSentence(invalidResults(p, ['desktop', 'mobile'])), 'Run invalid: no baseline for 4 of 4 tests (4 reference unavailable, 0 capture failed). Nothing was compared.');
+});
+
+test('invalidResults counts reasons without the URL of a navigation error or the pixels of a comparison', () => {
+  const failures = [
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/a',
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/b',
+    'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 1200 pixels differ (ratio 0.01)',
+    'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 3400 pixels differ (ratio 0.02)',
+    'reference unavailable: page.goto: Timeout 45000ms exceeded.',
+  ];
+  const p = plan(failures.map((reason, i) => ({ url: `https://x/${i}`, path: `/${i}`, baselineFailed: { desktop: reason } })));
+  assert.deepEqual(invalidResults(p, ['desktop']).invalid?.reasons, {
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE': 2,
+    'unstable page: no two consecutive screenshots matched within 30 s': 2,
+    'reference unavailable: page.goto: Timeout 45000ms exceeded.': 1,
+  });
+});
+
+test('noCaptureLine: only when every test was tried and none was captured', () => {
+  const failed = (url: string, noBaseline: string) => ({ url, project: 'desktop', status: 'failed' as const, noBaseline });
+  const tried = [failed('https://x/a', 'reference unavailable: HTTP 503'), failed('https://x/b', 'reference unavailable: HTTP 503')];
+  assert.equal(noCaptureLine('https://r.example', 0, false, tried), 'Baseline could not be created for any URL on https://r.example. Reference host unreachable or every page unstable.');
+  assert.equal(noCaptureLine('https://r.example', 1, false, tried), undefined);
+  assert.equal(noCaptureLine('https://r.example', 0, true, tried), undefined);
+  // A stop of the baseline phase left a test unfinished: it was never tried.
+  assert.equal(noCaptureLine('https://r.example', 0, false, [...tried, failed('https://x/c', 'baseline capture did not finish')]), undefined);
+});
+
+test('storedRunInvalid: the baseline of a run that reached the budget or captured nothing is not reused', () => {
+  const failedAll = plan(['a', 'b', 'c'].map(x => ({ url: `https://x/${x}`, path: `/${x}`, baselineFailed: { desktop: 'reference unavailable: HTTP 503' } })));
+  const failedOne = plan(['a', 'b', 'c'].map((x, i) => ({ url: `https://x/${x}`, path: `/${x}`, ...(i === 0 ? { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } } : {}) })));
+  // The budget rule: three of ten tests failed on the reference.
+  assert.equal(storedRunInvalid(invalidPlan(), ['desktop'], 3), true);
+  assert.equal(storedRunInvalid(invalidPlan(), ['desktop'], 4), false);
+  // No test got a baseline: invalid also without a budget (failFast false or fewer than 10 tests).
+  assert.equal(storedRunInvalid(failedAll, ['desktop'], undefined), true);
+  assert.equal(storedRunInvalid(failedOne, ['desktop'], undefined), false);
+  // Another viewport's baseline is untouched by the failures of this one.
+  assert.equal(storedRunInvalid(failedAll, ['mobile'], undefined), false);
+  assert.equal(storedRunInvalid(undefined, ['desktop'], 3), false);
+  assert.equal(storedRunInvalid(plan([]), ['desktop'], undefined), false);
+});
+
+test('writeSummary: an invalid run says so below the Baseline line and in summary.json', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const p = plan('abcdefghij'.split('').map((x, i) => ({ url: `https://x/${x}`, path: `/${x}`, ...(i < 3 ? { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } } : {}) })));
+  const r = invalidResults(p, ['desktop']);
+  const dir = tmpDir();
+  writeSummary(dir, config, r, p, { source: 'captured', complete: false, missing: 3 });
+  const lines = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8').split('\n');
+  const at = lines.indexOf('Baseline: captured in this run, incomplete (3 without a baseline)');
+  assert.deepEqual(lines.slice(at, at + 7), [
+    'Baseline: captured in this run, incomplete (3 without a baseline)',
+    '',
+    '**Run invalid: no baseline for 3 of 10 URLs (3 reference unavailable, 0 capture failed). Nothing was compared.**',
+    '',
+    '| Passed | Failed | Not tested | Total |',
+    '|---:|---:|---:|---:|',
+    '| 0 | 3 | 7 | 10 |',
+  ]);
+  assert.ok(lines.includes('### Reference unavailable (not compared)'), lines.join('\n'));
+  assert.ok(lines.includes('### Not tested (run invalid)'), lines.join('\n'));
+  const json = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8'));
+  assert.deepEqual(json.invalid, { referenceFailed: 3, total: 10, reasons: { 'reference unavailable: HTTP 503': 3 } });
 });

@@ -245,7 +245,7 @@ test('E: a reference URL behind a Cloudflare challenge is not loaded, gets no ba
   ws.passed();
 });
 
-test('D: when no baseline can be created at all the CLI exits 2', { timeout: TEST_TIMEOUT }, async (t) => {
+test('D: when no baseline can be created at all the run is invalid and the CLI exits 2', { timeout: TEST_TIMEOUT }, async (t) => {
   const reference = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS, destroy: ['/', '/de/', '/de/about', '/de/contact'] });
   const site = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS });
   t.after(() => Promise.all([reference.close(), site.close()]));
@@ -259,7 +259,11 @@ test('D: when no baseline can be created at all the CLI exits 2', { timeout: TES
     describeRun('run', run, cwd),
   );
   assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 0, 'no snapshot was written');
-  assert.ok(!fs.existsSync(path.join(cwd, 'playwright-report', 'summary.json')), 'no summary for an aborted run');
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary.invalid?.referenceFailed, 3, JSON.stringify(summary.invalid));
+  assert.equal(summary.invalid.total, 3, JSON.stringify(summary.invalid));
+  const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  assert.ok(summaryMd.split('\n').includes('**Run invalid: no baseline for 3 of 3 URLs (3 reference unavailable, 0 capture failed). Nothing was compared.**'), `summary.md:\n${summaryMd}`);
   assertNoMarker(cwd);
 
   ws.passed();
@@ -615,6 +619,59 @@ test('U: a reference URL that answers 503 to the browser gets no baseline and is
   assertNoMarker(cwd);
 
   ws.passed();
+});
+
+test('V: when the reference fails for 30 % of the URLs the run is invalid, nothing is compared and the CLI exits 2; a challenge on 30 % skips the baseline phase', { timeout: TEST_TIMEOUT }, async (t) => {
+  // Ten URLs, three answer 503 on the reference; one worker, so the baseline phase stops at the third.
+  const paths = Array.from({ length: 10 }, (_, i) => `/de/p${i + 1}`);
+  const pages = Object.fromEntries(paths.map((p) => [p, 'page.html']));
+  const reference = await startSite({ pages, sitemap: paths, statuses: { '/de/p2': 503, '/de/p5': 503, '/de/p8': 503 } });
+  const site = await startSite({ pages, sitemap: paths });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { workers: 1 });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 2, describeRun('run', run, cwd));
+  const sentence = 'Run invalid: no baseline for 5 of 10 URLs (3 reference unavailable, 0 capture failed, 2 not captured). Nothing was compared.';
+  assert.ok(run.stdout.includes(`❌ ${sentence}`), describeRun('run', run, cwd));
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.deepEqual(summary.invalid, {
+    referenceFailed: 3,
+    total: 10,
+    reasons: { 'reference unavailable: HTTP 503': 3, 'baseline capture did not finish': 2 },
+  }, describeRun('run', run, cwd));
+  assert.deepEqual({ passed: summary.passed, failed: summary.failed, notRun: summary.notRun }, { passed: 0, failed: 3, notRun: 7 });
+  const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+  assert.ok(lines.includes(`**${sentence}**`), lines.join('\n'));
+  assert.ok(lines.includes('### Reference unavailable (not compared)'), lines.join('\n'));
+
+  // The stop left p9 and p10 without a capture, and the test host was never loaded in the browser.
+  assert.ok(!reference.requests.some((r) => ['/de/p9', '/de/p10'].includes(r.path) && r.headers['sec-fetch-dest'] === 'document'), 'the baseline phase stopped at the third failure');
+  const testLoads = site.requests.filter((r) => r.headers['sec-fetch-dest'] === 'document').map((r) => r.path);
+  assert.deepEqual(testLoads, [], `document requests on the test host\n${describeRun('run', run, cwd)}`);
+  assertNoMarker(cwd);
+
+  ws.passed();
+
+  // When pre-flight already finds a challenge on 3 of 10 URLs, the baseline phase does not start.
+  const blockedRef = await startSite({ pages, sitemap: paths, challenge: ['/de/p2', '/de/p5', '/de/p8'] });
+  const blockedSite = await startSite({ pages, sitemap: paths });
+  t.after(() => Promise.all([blockedRef.close(), blockedSite.close()]));
+  const blockedCwd = makeWorkspace(blockedRef.origin, blockedSite.origin);
+  const blockedWs = keepOnFailure(t, blockedCwd);
+
+  const blocked = await runCli(blockedCwd);
+  assert.equal(blocked.code, 2, describeRun('blocked run', blocked, blockedCwd));
+  assert.ok(blocked.stdout.includes('Skipped: pre-flight found the reference unavailable for 3 of 10 tests.'), describeRun('blocked run', blocked, blockedCwd));
+  const loads = [...blockedRef.requests, ...blockedSite.requests].filter((r) => r.headers['sec-fetch-dest'] === 'document');
+  assert.deepEqual(loads, [], 'no page is loaded in the browser');
+  // Playwright did not run, so there is no HTML report to name; the summary is written.
+  assert.ok(!blocked.stdout.includes('Report:'), describeRun('blocked run', blocked, blockedCwd));
+  assert.equal(readJson(path.join(blockedCwd, 'playwright-report', 'summary.json')).invalid?.referenceFailed, 3);
+  assertNoMarker(blockedCwd);
+  blockedWs.passed();
 });
 
 // --- helpers -------------------------------------------------------------------------

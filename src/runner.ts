@@ -77,6 +77,16 @@ export interface TestResults {
   outcomes: TestOutcome[];
   /** Set when the test phase stopped at the failure budget. */
   stoppedEarly?: StoppedEarly;
+  /** Set when the reference failed for too many tests; nothing was compared. */
+  invalid?: RunInvalid;
+}
+
+export interface RunInvalid {
+  /** Tests without a baseline because the reference was unavailable or its capture failed. */
+  referenceFailed: number;
+  total: number;
+  /** Tests without a baseline per recorded reason. */
+  reasons: Record<string, number>;
 }
 
 export interface StoppedEarly {
@@ -146,9 +156,17 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   const markerPath = path.join(snapshotDir, BASELINE_MARKER);
   const urls: string[] = JSON.parse(fs.readFileSync(path.join(snapshotDir, 'urls.json'), 'utf-8'));
 
-  // Check if baseline snapshots already exist (look for any .png files in snapshots)
-  const hasBaseline = !updateBaseline && hasExistingSnapshots(snapshotDir);
-  const previousPlan = hasBaseline ? readPlan(planPath) : undefined;
+  const projects = project ? [project] : (config.viewports || []).map(v => v.name);
+  const tests = urls.length * projects.length;
+  const budget = failFastBudget(config, tests);
+
+  // Check if baseline snapshots already exist (look for any .png files in snapshots).
+  // The baseline of an invalid run is captured again: it says nothing about the test host.
+  const snapshotsExist = !updateBaseline && hasExistingSnapshots(snapshotDir);
+  const storedPlan = snapshotsExist ? readPlan(planPath) : undefined;
+  const storedInvalid = storedRunInvalid(storedPlan, projects, budget);
+  const hasBaseline = snapshotsExist && !storedInvalid;
+  const previousPlan = hasBaseline ? storedPlan : undefined;
   // The baseline is recaptured, so it is no longer complete, also when this run ends before the capture.
   if (!hasBaseline) fs.rmSync(markerPath, { force: true });
 
@@ -171,58 +189,79 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   } else {
     if (updateBaseline) {
       console.log('\n🔄 Updating baseline snapshots...');
+    } else if (storedInvalid) {
+      console.log('\n📸 Creating baseline snapshots (the previous run was invalid)...');
     } else {
       console.log('\n📸 Creating baseline snapshots (first run)...');
     }
     console.log(`   Source: ${config.referenceUrl}`);
 
     // Step 2: Create baseline screenshots
-    const projects = project ? [project] : (config.viewports || []).map(v => v.name);
     resetBaselineFailures(plan, projects);
     writePlan(planPath, plan);
 
-    const baselineExitCode = await runPlaywright({
-      configPath: playwrightConfigPath,
-      baseURL: config.referenceUrl,
-      vrtConfig: config,
-      outputDir,
-      phase: 'baseline',
-      verbose: true,
-      project,
-      headed,
-    });
-
-    const baselineOutcomes = readPhaseResults(outputDir, 'baseline', baselineExitCode);
-    recordBaselineFailures(plan, baselineOutcomes);
-    writePlan(planPath, plan);
+    // Once the reference failed for the failure budget the run is invalid, so the phase stops there.
+    const blocked = referenceFailures(plan, projects);
+    let baselineOutcomes: TestOutcome[] = [];
+    let baselineExitCode = 0;
+    const skipped = budget !== undefined && blocked >= budget;
+    if (skipped) {
+      console.log(`   Skipped: pre-flight found the reference unavailable for ${blocked} of ${tests} tests.`);
+      // No Playwright run, so neither its results nor its report belong to this run.
+      for (const file of [RESULTS_FILE, 'index.html']) fs.rmSync(path.join(outputDir, file), { force: true });
+      recordBaselineFailures(plan, notCaptured(plan, projects));
+      writePlan(planPath, plan);
+    } else {
+      baselineExitCode = await runPlaywright({
+        configPath: playwrightConfigPath,
+        baseURL: config.referenceUrl,
+        vrtConfig: config,
+        outputDir,
+        phase: 'baseline',
+        verbose: true,
+        project,
+        headed,
+        maxFailures: budget !== undefined ? budget - blocked : undefined,
+      });
+      baselineOutcomes = readPhaseResults(outputDir, 'baseline', baselineExitCode);
+      recordBaselineFailures(plan, baselineOutcomes);
+      writePlan(planPath, plan);
+    }
 
     const missed = withoutBaseline(plan, projects);
-    const expected = plan.entries.length * projects.length;
     const captured = countCaptured(baselineOutcomes, plan, projects);
+    const invalid = captured === 0 || (budget !== undefined && referenceFailures(plan, projects) >= budget);
     if (missed.length > 0) {
       console.log(`\n⚠️  ${missed.length} baseline screenshot(s) could not be captured on ${config.referenceUrl}:`);
       for (const outcome of missed) {
         console.log(`   - ${outcome.url} [${outcome.project}]: ${outcome.noBaseline}`);
       }
-      console.log('   These URLs have no baseline and fail in the test phase.');
-
-      if (captured === 0) {
-        throw new Error(`Baseline could not be created for any URL on ${config.referenceUrl}. Reference host unreachable or every page unstable.`);
+      const noneCaptured = noCaptureLine(config.referenceUrl, captured, skipped, missed);
+      if (noneCaptured) {
+        console.log(`\n⚠️  ${noneCaptured}`);
+      } else if (!invalid) {
+        console.log('   These URLs have no baseline and fail in the test phase.');
       }
     } else {
       console.log('✓ Baseline created');
     }
 
-    const missing = expected - captured;
+    const missing = tests - captured;
     // A --project run captures one viewport only, so its baseline is never complete.
-    const marker = !project && missing === 0 ? writeMarker(markerPath, { createdAt: new Date().toISOString(), cliVersion, tests: expected }) : undefined;
+    const marker = !project && missing === 0 ? writeMarker(markerPath, { createdAt: new Date().toISOString(), cliVersion, tests }) : undefined;
     baseline = { source: 'captured', complete: marker !== undefined, createdAt: marker?.createdAt, missing, project };
+
+    if (invalid) {
+      const results = invalidResults(plan, projects);
+      results.exitCode = baselineExitCode;
+      writeSummary(outputDir, config, results, plan, baseline, readSelection(path.join(snapshotDir, 'selection.json')));
+      return results;
+    }
   }
 
   console.log(`\n🧪 Testing ${config.testUrl}`);
 
   // Step 3: Run tests against test URL
-  const tests = plan.entries.length * (project ? 1 : (config.viewports?.length ?? 1));
   const exitCode = await runPlaywright({
     configPath: playwrightConfigPath,
     baseURL: config.testUrl,
@@ -237,7 +276,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
 
   const results = summarize(readPhaseResults(outputDir, 'test', exitCode), plan);
   results.exitCode = exitCode;
-  results.stoppedEarly = stoppedEarly(results, testPhaseBudget(config, tests));
+  results.stoppedEarly = stoppedEarly(results, budget);
 
   writeSummary(outputDir, config, results, plan, baseline, readSelection(path.join(snapshotDir, 'selection.json')));
 
@@ -333,6 +372,80 @@ export function noBaselineKind(entry: PlanEntry | undefined, reason: string): No
   return 'capture';
 }
 
+/** The tests the baseline phase would capture, as not run. */
+function notCaptured(plan: Plan, projects: string[]): TestOutcome[] {
+  return plan.entries.flatMap(e => projects.filter(p => !e.baselineFailed?.[p]).map(p => ({ url: e.url, project: p, status: 'notRun' as const })));
+}
+
+/**
+ * Tests whose reference was unavailable or whose capture failed. A capture
+ * that a stop of the baseline phase kept from finishing does not count: the
+ * stop comes only once the run is invalid.
+ */
+export function referenceFailures(plan: Plan, projects: string[]): number {
+  return withoutBaseline(plan, projects).filter(o => o.noBaselineKind !== 'config' && o.noBaseline !== BASELINE_NOT_RUN).length;
+}
+
+/**
+ * Whether the stored plan is that of an invalid run: the reference failed
+ * for the failure budget, or no test got a baseline. Its snapshots are not
+ * reused; the next run captures the baseline again.
+ */
+export function storedRunInvalid(plan: Plan | undefined, projects: string[], budget: number | undefined): boolean {
+  if (!plan || plan.entries.length === 0) return false;
+  const noneCaptured = plan.entries.every(e => projects.every(p => e.baselineFailed?.[p]));
+  return noneCaptured || (budget !== undefined && referenceFailures(plan, projects) >= budget);
+}
+
+/**
+ * The console line for a baseline phase that captured nothing, once every
+ * test was tried. After a stop or a skipped phase most tests were never
+ * loaded, and the "Run invalid" sentence says what happened.
+ */
+export function noCaptureLine(referenceUrl: string, captured: number, skipped: boolean, missed: TestOutcome[]): string | undefined {
+  if (captured > 0 || skipped || missed.some(o => o.noBaseline === BASELINE_NOT_RUN)) return undefined;
+  return `Baseline could not be created for any URL on ${referenceUrl}. Reference host unreachable or every page unstable.`;
+}
+
+/** A baseline failure without its per-URL part (" at <url>", "; first comparison: ..."), for counting. */
+export function reasonKey(reason: string): string {
+  return reason.replace(/ at \S+$/, '').replace(/; first comparison: .*$/, '');
+}
+
+/**
+ * Outcomes of an invalid run: the tests whose reference or capture failed
+ * are failed, the others were not compared, also those the baseline phase
+ * did not capture because it stopped or did not run.
+ */
+export function invalidResults(plan: Plan, projects: string[]): TestResults {
+  const reasons: Record<string, number> = {};
+  const outcomes: TestOutcome[] = plan.entries.flatMap(entry => projects.map(project => {
+    const reason = entry.baselineFailed?.[project];
+    if (reason) reasons[reasonKey(reason)] = (reasons[reasonKey(reason)] ?? 0) + 1;
+    return reason && reason !== BASELINE_NOT_RUN
+      ? { url: entry.url, project, status: 'failed' as const, noBaseline: reason, noBaselineKind: noBaselineKind(entry, reason) }
+      : { url: entry.url, project, status: 'notRun' as const };
+  }));
+  const failed = outcomes.filter(o => o.status === 'failed').length;
+  return {
+    passed: 0, failed, flaky: 0, skipped: 0, notRun: outcomes.length - failed, total: outcomes.length, exitCode: 0, outcomes,
+    invalid: { referenceFailed: referenceFailures(plan, projects), total: outcomes.length, reasons },
+  };
+}
+
+/** The "Run invalid" sentence of summary.md and the console. */
+export function invalidSentence(results: TestResults): string {
+  const kind = (k: NoBaselineKind) => results.outcomes.filter(o => o.noBaseline && o.noBaselineKind === k).length;
+  const reasons = results.invalid?.reasons ?? {};
+  const missing = Object.values(reasons).reduce((n, c) => n + c, 0);
+  const parts = [`${kind('unavailable')} reference unavailable`, `${kind('capture')} capture failed`];
+  if (kind('config') > 0) parts.push(`${kind('config')} not found`);
+  if (reasons[BASELINE_NOT_RUN]) parts.push(`${reasons[BASELINE_NOT_RUN]} not captured`);
+  // With several viewports the counts are tests, not URLs.
+  const unit = new Set(results.outcomes.map(o => o.project)).size > 1 ? 'tests' : 'URLs';
+  return `Run invalid: no baseline for ${missing} of ${results.total} ${unit} (${parts.join(', ')}). Nothing was compared.`;
+}
+
 /** Plan entries × viewports whose baseline was captured (passed or flaky). */
 function countCaptured(outcomes: TestOutcome[], plan: Plan, projects: string[]): number {
   const captured = new Set(outcomes.filter(o => o.status === 'passed' || o.status === 'flaky').map(o => `${o.project} ${o.url}`));
@@ -406,6 +519,8 @@ interface PlaywrightRunOptions {
   headed?: boolean;
   /** Tests in the run; the test phase stops at the failure budget for this number. */
   tests?: number;
+  /** Failed tests after which the baseline phase stops. */
+  maxFailures?: number;
 }
 
 /**
@@ -416,17 +531,19 @@ export function failureBudget(tests: number): number | undefined {
   return tests >= MIN_TESTS_FOR_BUDGET ? Math.ceil(FAILURE_SHARE * tests) : undefined;
 }
 
-/** Failure budget of the test phase, unless failFast is off. */
-function testPhaseBudget(config: VRTConfig, tests: number): number | undefined {
+/** Failure budget of a run, unless failFast is off. */
+function failFastBudget(config: VRTConfig, tests: number): number | undefined {
   return config.failFast !== false ? failureBudget(tests) : undefined;
 }
 
-export function playwrightArgs(options: Pick<PlaywrightRunOptions, 'configPath' | 'vrtConfig' | 'phase' | 'project' | 'headed' | 'tests'>): string[] {
+export function playwrightArgs(options: Pick<PlaywrightRunOptions, 'configPath' | 'vrtConfig' | 'phase' | 'project' | 'headed' | 'tests' | 'maxFailures'>): string[] {
   const args = ['test', '--config', options.configPath];
   if (options.project) args.push('--project', options.project);
   if (options.headed) args.push('--headed');
-  // The baseline phase captures every URL it can; a stop there would leave URLs without a baseline.
-  const budget = options.phase === 'test' && options.tests !== undefined ? testPhaseBudget(options.vrtConfig, options.tests) : undefined;
+  // The baseline phase stops only where the run becomes invalid; the caller passes that limit.
+  const budget = options.phase === 'baseline'
+    ? options.maxFailures
+    : options.tests !== undefined ? failFastBudget(options.vrtConfig, options.tests) : undefined;
   if (budget !== undefined) args.push('--max-failures', String(budget));
   return args;
 }
@@ -479,7 +596,7 @@ function signalExitCode(signal: NodeJS.Signals | null): number {
   return number ? 128 + number : 0;
 }
 
-/** Reason in plan.json for a baseline capture that a stop or an interruption kept from finishing. */
+/** Reason in plan.json for a baseline capture that a stop, an interruption or an invalid run kept from finishing. */
 const BASELINE_NOT_RUN = 'baseline capture did not finish';
 
 /**
@@ -764,6 +881,9 @@ export function writeSummary(
   lines.push('');
   lines.push(baselineLine(baseline));
   lines.push('');
+  if (results.invalid) {
+    lines.push(`**${invalidSentence(results)}**`, '');
+  }
   if (stop) {
     lines.push(`**Stopped early: ${stop.failedUrls} of ${stop.totalUrls} URLs failed; ${stop.notTested.length} not tested.** ${FAIL_FAST_HINT}`, '');
   }
@@ -794,7 +914,7 @@ export function writeSummary(
     for (const o of noBaseline) lines.push(`- ${o.url} [${o.project}]: ${o.noBaseline}`);
   }
   if (notRun.length > 0) {
-    lines.push('', stop ? '### Not tested (stopped early)' : '### Not tested', '');
+    lines.push('', stop ? '### Not tested (stopped early)' : results.invalid ? '### Not tested (run invalid)' : '### Not tested', '');
     for (const o of notRun) lines.push(`- ${o.url} [${o.project}]`);
   }
   if (flaky.length > 0) {
@@ -819,6 +939,7 @@ export function writeSummary(
     notRun: results.notRun,
     total: results.total,
     stoppedEarly: results.stoppedEarly,
+    invalid: results.invalid,
     baseline: { source: baseline.source, complete: baseline.complete, createdAt: baseline.createdAt },
     outcomes: results.outcomes,
     preflightNotes: noted.map(e => ({ url: e.url, notes: e.notes })),
@@ -851,7 +972,9 @@ export function printResults(results: TestResults, config: VRTConfig): void {
     console.log(`\n⏹️  Stopped early: ${stop.failedUrls} of ${stop.totalUrls} URLs failed, ${stop.notTested.length} not tested. ${FAIL_FAST_HINT}`);
   }
 
-  if (results.failed > 0) {
+  if (results.invalid) {
+    console.log(`\n❌ ${invalidSentence(results)}`);
+  } else if (results.failed > 0) {
     console.log(`\n❌ ${results.failed} test(s) failed`);
   } else if (results.notRun > 0) {
     console.log(`\n❌ ${results.notRun} test(s) not run`);
