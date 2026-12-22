@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parsePlaywrightResults, readPhaseResults, summarize } from '../../src/runner.js';
+import { failureBudget, recordBaselineFailures, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
 function writeResults(outputDir: string, report: any): void {
@@ -29,7 +30,7 @@ test('parsePlaywrightResults maps each Playwright status', () => {
         },
         {
           title: 'VRT: https://x/c',
-          tests: [{ projectName: 'desktop', status: 'skipped', results: [] }],
+          tests: [{ projectName: 'desktop', status: 'skipped', results: [{ status: 'skipped' }] }],
         },
       ],
     }],
@@ -234,4 +235,122 @@ test('summarize keeps a failed baseline per project', () => {
 
   assert.equal(results.passed, 1);
   assert.equal(results.outcomes[0].noBaseline, undefined);
+});
+
+test('failureBudget: none below 10 tests, then 30 % rounded up', () => {
+  const budgets = [1, 9, 10, 12, 25, 50, 80].map(failureBudget);
+  assert.deepEqual(budgets, [undefined, undefined, 3, 4, 8, 15, 24]);
+});
+
+// Shapes Playwright 1.64 writes after a stop at --max-failures (workers 2, retries 1).
+const interrupted = { status: 'interrupted' };
+const stopShapes = [
+  spec('https://x/a', 'unexpected', [failed[0], failed[0]]),
+  spec('https://x/b', 'unexpected', [failed[0], interrupted]),
+  spec('https://x/c', 'skipped', [interrupted]),
+  spec('https://x/d', 'skipped', []),
+  spec('https://x/e', 'skipped', [{ status: 'skipped' }]),
+];
+
+test('parsePlaywrightResults: tests interrupted or never started by a stop are notRun, an explicit skip is not', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: stopShapes }] });
+  const statuses = parsePlaywrightResults(outputDir).map(o => `${o.url} ${o.status}`);
+  assert.deepEqual(statuses, ['https://x/a failed', 'https://x/b notRun', 'https://x/c notRun', 'https://x/d notRun', 'https://x/e skipped']);
+});
+
+test('parsePlaywrightResults: a failed test whose retry the stop kept from starting is notRun', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    config: { projects: [{ id: 'desktop', name: 'desktop', retries: 1 }, { id: 'mobile', name: 'mobile', retries: 2 }] },
+    suites: [{
+      specs: [
+        spec('https://x/a', 'unexpected', [failed[0]]),
+        spec('https://x/b', 'unexpected', [failed[0], failed[0]]),
+        { title: 'VRT: https://x/c', tests: [{ projectId: 'mobile', projectName: 'mobile', status: 'unexpected', results: [failed[0], failed[0]] }] },
+      ],
+    }],
+  });
+  const statuses = parsePlaywrightResults(outputDir).map(o => `${o.url} ${o.project} ${o.status}`);
+  assert.deepEqual(statuses, ['https://x/a desktop notRun', 'https://x/b desktop failed', 'https://x/c mobile notRun']);
+});
+
+test('readPhaseResults accepts a test phase that stopped early', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: [spec('https://x/a', 'expected'), spec('https://x/b', 'skipped', [])] }] });
+  assert.equal(readPhaseResults(outputDir, 'test', 1).length, 2);
+});
+
+test('summarize counts notRun; a URL without a baseline stays failed, also when the stop kept it from starting', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, { suites: [{ specs: stopShapes }] });
+  const results = summarize(parsePlaywrightResults(outputDir), plan([
+    ...['a', 'b', 'c', 'd'].map(p => ({ url: `https://x/${p}`, path: `/${p}` })),
+    { url: 'https://x/e', path: '/e', baselineFailed: { desktop: 'timeout' } },
+  ]));
+  assert.deepEqual({ failed: results.failed, notRun: results.notRun, skipped: results.skipped, total: results.total }, { failed: 2, notRun: 3, skipped: 0, total: 5 });
+  assert.equal(results.outcomes.find(o => o.url === 'https://x/e')?.noBaseline, 'timeout');
+});
+
+function results(outcomes: Array<[string, 'passed' | 'failed' | 'notRun', string?]>) {
+  return summarize(
+    outcomes.map(([url, status]) => ({ url, project: 'desktop', status })),
+    plan(outcomes.map(([url, , noBaseline]) => ({ url, path: '/', ...(noBaseline ? { baselineFailed: { desktop: noBaseline } } : {}) }))),
+  );
+}
+
+test('stoppedEarly: set when the compared failures reached the budget and tests did not run', () => {
+  const stopped = results([['https://x/a', 'failed'], ['https://x/b', 'failed'], ['https://x/c', 'failed', 'timeout'], ['https://x/d', 'notRun'], ['https://x/e', 'passed']]);
+  assert.deepEqual(stoppedEarly(stopped, 2), { budget: 2, failedUrls: 3, totalUrls: 5, notTested: ['https://x/d'] });
+  // A URL without a baseline is skipped by Playwright and does not count against the budget.
+  assert.equal(stoppedEarly(stopped, 3), undefined);
+  assert.equal(stoppedEarly(stopped, undefined), undefined);
+  assert.equal(stoppedEarly(results([['https://x/a', 'failed'], ['https://x/b', 'failed']]), 2), undefined);
+});
+
+test('stoppedEarly: with two viewports a URL that failed in one is not also counted as not tested', () => {
+  // Playwright runs the projects one after the other, so a stop in desktop leaves every mobile test unrun.
+  const urls = ['https://x/a', 'https://x/b', 'https://x/c'];
+  const outcomes = [
+    ...urls.map((url, i) => ({ url, project: 'desktop', status: (i < 2 ? 'failed' : 'notRun') as 'failed' | 'notRun' })),
+    ...urls.map(url => ({ url, project: 'mobile', status: 'notRun' as const })),
+  ];
+  const stopped = summarize(outcomes, plan(urls.map(url => ({ url, path: '/' }))));
+  assert.deepEqual(stoppedEarly(stopped, 2), { budget: 2, failedUrls: 2, totalUrls: 3, notTested: ['https://x/c'] });
+});
+
+test('recordBaselineFailures records failed and unfinished baseline captures in the plan', () => {
+  const p = plan(['a', 'b', 'c'].map(x => ({ url: `https://x/${x}`, path: `/${x}` })));
+  const missed = recordBaselineFailures(p, [
+    { url: 'https://x/a', project: 'desktop', status: 'passed' },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', message: 'timeout' },
+    { url: 'https://x/c', project: 'desktop', status: 'notRun' },
+  ]);
+  assert.deepEqual(missed.map(o => `${o.url} ${o.message}`), ['https://x/b timeout', 'https://x/c baseline capture did not finish']);
+  assert.deepEqual(p.entries.map(e => e.baselineFailed), [undefined, { desktop: 'timeout' }, { desktop: 'baseline capture did not finish' }]);
+});
+
+test('writeSummary: the "Not tested" heading names the early stop only when there was one', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const notRun = results([['https://x/a', 'passed'], ['https://x/b', 'notRun']]);
+  const headings = (r: ReturnType<typeof results>) => {
+    const dir = tmpDir();
+    writeSummary(dir, config, r, plan([]));
+    return fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8').split('\n').filter(l => l.startsWith('### Not tested'));
+  };
+  assert.deepEqual(headings(notRun), ['### Not tested']);
+  notRun.stoppedEarly = { budget: 3, failedUrls: 3, totalUrls: 4, notTested: ['https://x/b'] };
+  assert.deepEqual(headings(notRun), ['### Not tested (stopped early)']);
+});
+
+test('playwrightArgs: --max-failures in the test phase only, and not with failFast false', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const base = { configPath: 'pw.config.js', vrtConfig: config };
+  assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 12 }), ['test', '--config', 'pw.config.js', '--max-failures', '4']);
+  assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 9 }), ['test', '--config', 'pw.config.js']);
+  assert.deepEqual(playwrightArgs({ ...base, phase: 'baseline', tests: 12 }), ['test', '--config', 'pw.config.js']);
+  assert.deepEqual(
+    playwrightArgs({ ...base, vrtConfig: { ...config, failFast: false }, phase: 'test', tests: 12, project: 'mobile', headed: true }),
+    ['test', '--config', 'pw.config.js', '--project', 'mobile', '--headed'],
+  );
 });

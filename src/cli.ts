@@ -249,7 +249,7 @@ async function main() {
       console.log(`📁 Snapshots: ${snapshotDir}`);
     }
 
-    process.exit(results.failed > 0 ? 1 : 0);
+    process.exit(results.failed > 0 || results.notRun > 0 ? 1 : 0);
   } catch (error) {
     console.error('\n❌ Error:', error instanceof Error ? error.message : error);
     if (args.verbose && error instanceof Error) {
@@ -376,7 +376,7 @@ Directories:
 
 Exit codes:
   0  all tests passed
-  1  visual differences or missing baselines
+  1  visual differences, missing baselines, or URLs not tested after an early stop
   2  configuration/runtime error, no baseline could be created at all, or Playwright ended without results
 `);
 }

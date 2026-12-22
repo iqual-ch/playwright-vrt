@@ -508,6 +508,42 @@ test('R: when the Playwright process of the test phase dies without results the 
   ws.passed();
 });
 
+test('S: the test phase stops once 30 % of the URLs failed and reports the rest as not tested', { timeout: TEST_TIMEOUT }, async (t) => {
+  // Ten URLs that all differ on the test host; one worker, so the stop comes after exactly three failed URLs.
+  const paths = Array.from({ length: 10 }, (_, i) => `/de/p${i + 1}`);
+  const pages = Object.fromEntries(paths.map((p) => [p, 'page.html']));
+  const reference = await startSite({ pages, sitemap: paths });
+  const site = await startSite({ pages, sitemap: paths, overrides: Object.fromEntries(paths.map((p) => [p, 'page-changed.html'])) });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { workers: 1 });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+  assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 10, 'the baseline phase captures every URL');
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary.failed, 3, describeRun('run', run, cwd));
+  assert.equal(summary.notRun, 7, describeRun('run', run, cwd));
+  assert.equal(summary.passed, 0);
+  assert.equal(summary.total, 10);
+  assert.equal(summary.stoppedEarly?.budget, 3, JSON.stringify(summary.stoppedEarly));
+  assert.equal(summary.stoppedEarly.notTested.length, 7, JSON.stringify(summary.stoppedEarly));
+
+  const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+  const hint = 'Set "failFast": false in the config to test every URL.';
+  assert.ok(lines.includes(`**Stopped early: 3 of 10 URLs failed; 7 not tested.** ${hint}`), lines.join('\n'));
+  assert.ok(lines.includes('| 0 | 3 | 7 | 10 |'), lines.join('\n'));
+  assert.ok(lines.includes('### Not tested (stopped early)'), lines.join('\n'));
+  assert.match(run.stdout, /Stopped early: 3 of 10 URLs failed, 7 not tested\./, describeRun('run', run, cwd));
+
+  // The browser loaded three URLs on the test host and no other.
+  const loaded = new Set(site.requests.filter((r) => r.headers['sec-fetch-dest'] === 'document').map((r) => r.path));
+  assert.equal(loaded.size, 3, `document requests on the test host: ${JSON.stringify([...loaded])}`);
+
+  ws.passed();
+});
+
 // --- helpers -------------------------------------------------------------------------
 
 function makeWorkspace(referenceUrl, testUrl, config = {}) {
