@@ -4,6 +4,13 @@ This page lists, newest first, the changes of each release that alter behaviour 
 
 ## Unreleased
 
+Sites in several languages test other URLs than with 0.8, and they get new baselines: translations that the sitemap lists only as hreflang alternates are now tested, and each language gets a share of `maxUrls`; see [Languages](url-selection.md#languages). Small sites may test a few more URLs.
+
+- `exclude` patterns written for one language (`/de/suche`) do not match its translations.
+- A language whose only URL is its root (`/en`, listed as alternate of the homepage) now takes a slot. `exclude` it (`"/en"`) where the language is not in use.
+- Check the language and section tables of the first run. Set `mainLanguage` where two languages have about the same number of pages.
+- To keep the 0.8 picks, set `"languages": "off"`.
+
 The CLI reads the sitemap with its own reader instead of the `sitemapper` package. A valid sitemap within the [limits](url-selection.md#reading-the-sitemap) gives the same URLs in the same order. These differences can matter:
 
 - A sitemap index is read up to the limits; before, all of its sitemaps were read. A larger index gives fewer URLs, so the selection can change.
