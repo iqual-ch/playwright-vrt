@@ -62,6 +62,7 @@ Nested keys are written as objects: `settle.scroll` is `"settle": { "scroll": fa
 | `locale` | `de-CH` | Browser locale for both sides. |
 | `timezoneId` | `Europe/Zurich` | Browser timezone for both sides. |
 | `workers` | `3` | Parallel Playwright workers, a positive integer. |
+| `failFast` | `true` | Stops the test phase once 30 % of the tests failed, from 10 tests on. `false` compares every URL, for example after an intended change to every page. See [Early stop](how-it-works.md#early-stop). |
 | `preflight` | `true` | One plain request per URL on both hosts before the screenshots. See [Pre-flight](how-it-works.md#pre-flight). |
 | `settle.scroll` | `true` | Scroll through the page once before the capture. See [Capture](how-it-works.md#capture). |
 | `settle.waitForImages` | `true` | Wait until the images that can appear in the screenshot have loaded or failed. See [Capture](how-it-works.md#capture). |
@@ -75,6 +76,7 @@ The config is checked before Chromium is installed and before any request is sen
 - `viewports` is empty, or a viewport has no `name` or a `width` or `height` of 0 or less.
 - `threshold.maxDiffPixelRatio` or `threshold.threshold` is outside 0–1, or `threshold.maxDiffPixels` is below 0.
 - `maxUrls` or `workers` is not a positive integer.
+- `failFast` is not `true` or `false`.
 - `selection` is not one of `sectionRotation`, `ordered` or `reverse`.
 - `extraPaths` is not a list, or an entry is not a path on the reference host starting with `/`.
 

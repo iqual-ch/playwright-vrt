@@ -77,7 +77,7 @@ The action sets up Node.js, restores the cached baseline, runs the CLI with the 
 ## Requirements
 
 - [Node.js](https://nodejs.org) 24. This is the version the tests run on.
-- Chromium. The run installs it with `playwright install --with-deps chromium`. On Linux this also installs system packages, which needs root rights. `--skip-install` skips the step when Chromium is already installed.
+- Chromium. The run installs it; see [Browser install](docs/how-it-works.md#browser-install). `--skip-install` skips the step when Chromium is already installed.
 
 ## Contributing
 

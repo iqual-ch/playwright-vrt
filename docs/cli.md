@@ -21,9 +21,9 @@ Either `--config` or `--test` is required. `--test`, `--reference` and `--max-ur
 | `--max-urls <number>` | Overrides `maxUrls`. `0` or a value that is not a number is ignored; a negative number is a config error. |
 | `--project <name>` | Runs one viewport only: the `name` of one entry in `viewports`. A name that is not in `viewports` runs no test, and the run stops with exit code 2. |
 | `--verbose` | Detailed logging. |
-| `--headed` | Shows the browser window. |
+| `--headed` | Shows the browser window. The run then installs the full Chromium; see [Browser install](how-it-works.md#browser-install). |
 | `--update-baseline` | Collects the URLs and creates the baseline again, also when the cache is valid. See [Forcing a new baseline](baseline-and-cache.md#forcing-a-new-baseline). |
-| `--skip-install` | Skips `playwright install --with-deps chromium`. Use it when Chromium is already installed. |
+| `--skip-install` | Skips the whole [browser install](how-it-works.md#browser-install), the check that Chromium starts included. Use it when Chromium is already installed. |
 | `--clean` | Deletes `playwright-snapshots/`, `playwright-report/` and `playwright-tmp/` in the working directory and exits with 0 without running. A directory set with `--output` is not deleted. |
 | `--help`, `-h` | Prints the usage and exits with 0. |
 
@@ -62,12 +62,12 @@ npx @iqual/playwright-vrt run --test https://staging.example.com
 
 ## Exit codes
 
-- `0`: no test failed. A test that passed on a retry (flaky) counts as passed.
-- `1`: at least one test failed. The page differs from the baseline, has no baseline from the reference host, or could not be captured on the test host. See [Reading a failed run](reports.md#reading-a-failed-run).
+- `0`: every test ran and none failed. A test that passed on a retry (flaky) counts as passed.
+- `1`: at least one test failed or was not tested. The page differs from the baseline, has no baseline from the reference host, could not be captured on the test host, or was not tested after an [early stop](how-it-works.md#early-stop). See [Reading a failed run](reports.md#reading-a-failed-run).
 - `2`: the run stopped with an error:
   - neither `--config` nor `--test` is given;
   - a [config error](configuration.md#validation);
-  - Chromium could not be installed;
+  - the [browser install](how-it-works.md#browser-install) failed or timed out, or Chromium cannot start;
   - `No baseline snapshots found and no reference URL provided`: no reference host, no valid cache and no `--update-baseline`;
   - `No URLs found to test`;
   - `Baseline could not be created for any URL on <host>`: every baseline capture on the reference host failed;

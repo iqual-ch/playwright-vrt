@@ -4,12 +4,26 @@ This page describes what a run does, step by step, and how a page is prepared be
 
 ## Steps
 
+The run first installs Chromium; see [Browser install](#browser-install). Then it does this:
+
 1. **Collect the URLs.** The run reads the sitemap of the reference host, or the links on its homepage when the sitemap cannot be read or is empty. The list is cached; see [Baseline and cache](baseline-and-cache.md).
 2. **Filter and select.** It applies `include` and `exclude`, puts the `extraPaths` first and fills up to `maxUrls` by `selection`. See [URL selection](url-selection.md).
 3. **Pre-flight.** It sends one request per URL to both hosts, to warm them up, follow redirects and log status differences. See [Pre-flight](#pre-flight).
 4. **Create the baseline.** It takes a screenshot of every URL on the reference host. The baseline is cached; see [Baseline and cache](baseline-and-cache.md). A URL whose reference screenshot fails (a timeout, an unstable page, a Cloudflare challenge or a missing extra path found by pre-flight) is listed with the reason and fails in the test phase as "no baseline"; see [Comparison](#comparison).
-5. **Run the tests.** It takes a screenshot of every URL on the test host and compares it with the baseline. See [Capture](#capture).
+5. **Run the tests.** On the test host, it takes a screenshot of every URL that has a baseline and compares it with the baseline. See [Capture](#capture). When too many tests fail, it stops; see [Early stop](#early-stop).
 6. **Write the report.** It writes the Playwright HTML report with the diffs, and `summary.md` and `summary.json`, to the output directory. See [Reports](reports.md).
+
+## Browser install
+
+The run installs the Chromium build that matches its Playwright version, unless `--skip-install` is set:
+
+1. It downloads the headless shell of Chromium, or the full Chromium with `--headed`. The download is stopped after 180 s. When the browser is already installed, nothing is downloaded.
+2. It starts the browser once, with a limit of 30 s. If the browser starts, nothing else is installed.
+3. If the browser does not start and the environment variable `CI` is set, it installs the system libraries with `playwright install-deps chromium`, up to 180 s, and starts the browser again. On Linux this uses the package manager through `sudo`.
+
+Without `CI` the run does not install system libraries: it stops and names the command `npx playwright install-deps chromium`. When the browser executable is missing after the download, for example because of another `PLAYWRIGHT_BROWSERS_PATH`, the run stops without installing libraries. All these errors end the run with [exit code 2](cli.md#exit-codes).
+
+Playwright's font packages come with the system libraries, so they are installed only in step 3. Both hosts are captured on the same machine, so the comparison is not affected, but text the machine has no font for may look different from the real page.
 
 ## Pre-flight
 
@@ -66,10 +80,22 @@ The rules in [`tests/vrt.css`](../tests/vrt.css) always apply: animations and tr
 
 Playwright's `toHaveScreenshot` compares the screenshot of the test host with the baseline of the same URL and viewport. `threshold.threshold` decides whether a pixel differs; `threshold.maxDiffPixels` and `threshold.maxDiffPixelRatio` decide how many pixels may differ. See the [threshold keys](configuration.md#keys). A screenshot with another size than the baseline fails.
 
-The test phase never writes a baseline, so a test screenshot cannot become the baseline: a URL without a baseline fails.
+The test phase never writes a baseline, so a test screenshot cannot become the baseline: a URL without a baseline fails. A URL whose baseline capture failed is not opened in the browser on the test host.
+
+## Early stop
+
+When a large part of the site differs, for example after a broken deploy, the test phase stops before it has compared every URL. It stops once 30 % of the tests (URLs × viewports) failed after their retry, rounded up: 3 of 10 tests, 8 of 25.
+
+- With fewer than 10 tests it never stops.
+- A URL without a baseline from the reference host does not count as failed here.
+- The baseline phase never stops early.
+- The remaining tests, and tests the stop interrupted, are listed as "Not tested" in the [summary](reports.md#summary). The run ends with exit code 1.
+
+`"failFast": false` compares every URL, for example after an intended change to every page. Like every change of the config, it leads to a new baseline.
 
 ## Retries and timeouts
 
-- A failed test is retried once, or twice when the environment variable `CI` is set, as on GitHub Actions. A test that passes on a retry is reported as flaky and counts as passed.
+- In the test phase a failed test is retried once. A failed baseline capture is retried once, or twice when the environment variable `CI` is set, as on GitHub Actions.
+- A test that passes on a retry is reported as flaky and counts as passed.
 - Each test (one URL in one viewport) times out after 120 s.
 - The timeouts within a test are listed under [Capture](#capture), the timeout of a pre-flight request under [Pre-flight](#pre-flight).

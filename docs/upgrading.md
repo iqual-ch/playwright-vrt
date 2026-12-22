@@ -2,6 +2,13 @@
 
 This page lists, newest first, the changes of each release that alter behaviour or need action. The full list of changes is in the [GitHub releases](https://github.com/iqual-ch/playwright-vrt/releases).
 
+## Unreleased
+
+- **Retries.** A failed comparison is retried once, also in CI, where it was retried twice. The baseline phase keeps two retries in CI. See [Retries and timeouts](how-it-works.md#retries-and-timeouts).
+- **Early stop.** From 10 tests on, the test phase stops once 30 % of them failed. The run ends with exit code 1 and lists the rest as "Not tested". Set `"failFast": false` to compare every URL. See [Early stop](how-it-works.md#early-stop).
+- **Browser install.** The run downloads only the headless shell of Chromium, or the full Chromium with `--headed`, and installs system libraries only in CI and only when Chromium cannot start. Runners no longer get Playwright's font packages, so text the runner has no font for may look different from 0.8. Outside CI a missing library stops the run with the command to run, instead of calling `sudo`. See [Browser install](how-it-works.md#browser-install).
+- **Baseline cache in the GitHub Action.** The action saves a complete baseline also when the comparison fails, so "Re-run failed jobs" compares against the same baseline. An incomplete baseline is no longer saved. See [Baseline cache](github-action.md#baseline-cache).
+
 ## 0.8.1
 
 A run in which Playwright ends without results now stops with exit code 2. Before, when the Playwright process of the test phase was killed, the run could report "All visual tests passed" although nothing was compared. A run also stops with exit code 2 when Playwright fails outside a test although every test passed, or when it runs no test, for example because of a mistyped `--project`. See [Exit codes](cli.md#exit-codes).
