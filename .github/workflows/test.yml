@@ -40,8 +40,13 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
+      # The CLI's own install path: the system libraries are installed only when Chromium cannot start.
       - name: Install Playwright
-        run: npx playwright install --with-deps chromium
+        run: |
+          node --input-type=module -e "
+            const { ensureBrowserInstalled } = await import('./dist/src/browser.js');
+            await ensureBrowserInstalled({ verbose: true });
+          "
 
       - name: Run E2E tests
         run: npm run test:e2e

@@ -4,6 +4,7 @@ import { createRequire } from 'module';
 import { spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
+import { chromium } from 'playwright';
 
 /**
  * Resolve the path to the @playwright/test CLI bundled with this package.
@@ -140,31 +141,89 @@ export function runBounded(command: string, args: string[], options: BoundedOpti
 }
 
 const INSTALL_TIMEOUT_MS = 180_000;
+const LAUNCH_TIMEOUT_MS = 30_000;
 
 /**
  * A headless launch uses the headless shell; only --headed needs the full
  * Chromium, which is a download of 200 MB more.
  */
 export function installArgs(headed?: boolean): string[] {
-  return headed
-    ? ['install', '--with-deps', 'chromium']
-    : ['install', '--with-deps', '--only-shell', 'chromium'];
+  return headed ? ['install', 'chromium'] : ['install', '--only-shell', 'chromium'];
+}
+
+/** Starts and closes the browser the run will use. Returns the error, or undefined when it starts. */
+export async function launchCheck(headed?: boolean): Promise<string | undefined> {
+  try {
+    // Playwright kills the browser itself when the launch times out.
+    const browser = await chromium.launch({ headless: !headed, timeout: LAUNCH_TIMEOUT_MS });
+    await browser.close();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }
 
 export interface BrowserInstallOptions {
   verbose?: boolean;
   headed?: boolean;
+  /** Defaults to process.env.CI: only there are the system libraries installed. */
+  ci?: boolean;
+  run?: typeof runBounded;
+  launchCheck?: typeof launchCheck;
+}
+
+/** The first line that says something: Playwright puts the missing libraries in a box below "browserType.launch:". */
+export function firstLine(text: string): string {
+  const line = text
+    .replace(/[\u2500-\u257f]/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l && !/^[\w.]+:$/.test(l));
+  return (line ?? 'unknown error').replace(/\.$/, '');
+}
+
+function cannotStart(error: string): Error {
+  return new Error(
+    `Chromium cannot start: ${firstLine(error)}. ` +
+    'Install the system libraries with "npx playwright install-deps chromium" and run again.'
+  );
+}
+
+/**
+ * The browser is missing although the install succeeded, for example with
+ * another PLAYWRIGHT_BROWSERS_PATH. System libraries cannot help then.
+ */
+function missingExecutable(error: string): Error | undefined {
+  if (!error.includes("Executable doesn't exist")) return undefined;
+  return new Error(`Chromium is not installed: ${firstLine(error)}. Check that the install and the run use the same PLAYWRIGHT_BROWSERS_PATH.`);
+}
+
+async function runPlaywright(run: typeof runBounded, cliPath: string, args: string[], verbose?: boolean): Promise<BoundedResult> {
+  try {
+    return await run('node', [cliPath, ...args], { timeoutMs: INSTALL_TIMEOUT_MS, verbose });
+  } catch (error) {
+    throw new Error(`Failed to run Playwright ${args[0]}: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+function failed(what: string, result: BoundedResult): Error {
+  return new Error(
+    `Failed to install ${what} (exit code ${result.code ?? result.signal}).` +
+    (result.output ? `\n${result.output}` : '')
+  );
 }
 
 /**
  * Ensure Chromium browser is installed for the pinned Playwright version.
  * Runs `playwright install` using the package's own Playwright CLI,
  * guaranteeing the browser version matches the pinned dependency.
- *
  * This is idempotent — if the correct browser is already installed, it exits quickly.
+ *
+ * The system libraries are installed (with apt, through sudo) only in CI and
+ * only when the browser cannot start without them.
  */
 export async function ensureBrowserInstalled(options: BrowserInstallOptions = {}): Promise<void> {
-  const { verbose, headed } = options;
+  const { verbose, headed, ci = !!process.env.CI, run = runBounded, launchCheck: check = launchCheck } = options;
   const cliPath = resolvePlaywrightCli();
 
   console.log('🔧 Ensuring Chromium browser is installed...');
@@ -173,24 +232,35 @@ export async function ensureBrowserInstalled(options: BrowserInstallOptions = {}
   }
 
   const args = installArgs(headed);
-  let result: BoundedResult;
-  try {
-    result = await runBounded('node', [cliPath, ...args], { timeoutMs: INSTALL_TIMEOUT_MS, verbose });
-  } catch (error) {
-    throw new Error(`Failed to run Playwright install: ${error instanceof Error ? error.message : error}`);
-  }
-
-  if (result.timedOut) {
+  const install = await runPlaywright(run, cliPath, args, verbose);
+  if (install.timedOut) {
     throw new Error(
       `Chromium download did not finish within ${INSTALL_TIMEOUT_MS / 1000} s (playwright ${args.join(' ')}). ` +
       'The download host may be unavailable. Re-run the job, or install the browser beforehand and pass --skip-install.'
     );
   }
-  if (result.code !== 0) {
+  if (install.code !== 0) throw failed('Chromium', install);
+
+  const launchError = await check(headed);
+  if (launchError === undefined) {
+    console.log('✓ Chromium ready');
+    return;
+  }
+  const missing = missingExecutable(launchError);
+  if (missing) throw missing;
+  if (!ci) throw cannotStart(launchError);
+
+  if (verbose) console.log(`   Chromium cannot start: ${firstLine(launchError)}`);
+  const deps = await runPlaywright(run, cliPath, ['install-deps', 'chromium'], verbose);
+  if (deps.timedOut) {
     throw new Error(
-      `Failed to install Chromium (exit code ${result.code ?? result.signal}).` +
-      (result.output ? `\n${result.output}` : '')
+      `Installing the system libraries for Chromium did not finish within ${INSTALL_TIMEOUT_MS / 1000} s (playwright install-deps chromium). ` +
+      'The package mirror may be unavailable. Re-run the job later.'
     );
   }
-  console.log('✓ Chromium ready');
+  if (deps.code !== 0) throw failed('the system libraries for Chromium', deps);
+
+  const secondError = await check(headed);
+  if (secondError !== undefined) throw cannotStart(secondError);
+  console.log('✓ Chromium ready (system libraries installed)');
 }

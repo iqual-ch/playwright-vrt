@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { installArgs, runBounded } from '../../src/browser.js';
+import { ensureBrowserInstalled, firstLine, installArgs, runBounded, type BoundedResult } from '../../src/browser.js';
 
 const BROWSER_TS = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'browser.ts')).href;
 
@@ -110,7 +110,104 @@ test('runBounded: Ctrl-C on the host ends the child group as well', async () => 
 });
 
 test('installArgs installs only the headless shell unless headed', () => {
-  assert.deepEqual(installArgs(), ['install', '--with-deps', '--only-shell', 'chromium']);
-  assert.deepEqual(installArgs(false), ['install', '--with-deps', '--only-shell', 'chromium']);
-  assert.deepEqual(installArgs(true), ['install', '--with-deps', 'chromium']);
+  assert.deepEqual(installArgs(), ['install', '--only-shell', 'chromium']);
+  assert.deepEqual(installArgs(false), ['install', '--only-shell', 'chromium']);
+  assert.deepEqual(installArgs(true), ['install', 'chromium']);
+});
+
+const ok: BoundedResult = { pid: 1, code: 0, signal: null, timedOut: false, output: '' };
+// The shape Playwright 1.64 throws (validateDependenciesLinux, wrapInASCIIBox).
+const LIBS_MISSING = [
+  'browserType.launch: ',
+  '╔══════════════════════════════════════════════════════╗',
+  '║ Host system is missing dependencies to run browsers. ║',
+  '║ Missing libraries:                                   ║',
+  '║     libnss3.so                                       ║',
+  '╚══════════════════════════════════════════════════════╝',
+].join('\n');
+
+/** Runs ensureBrowserInstalled with fake install commands and launch checks; returns the Playwright commands it ran. */
+async function install(options: { ci: boolean; checks: (string | undefined)[]; results?: Record<string, BoundedResult>; headed?: boolean }) {
+  const commands: string[] = [];
+  const checks = [...options.checks];
+  const logs: string[] = [];
+  const log = console.log;
+  console.log = (...args: unknown[]) => { logs.push(args.join(' ')); };
+  try {
+    const error = await ensureBrowserInstalled({
+      ci: options.ci,
+      headed: options.headed,
+      run: async (_command, args) => {
+        const command = args.slice(1).join(' ');
+        commands.push(command);
+        return options.results?.[command] ?? ok;
+      },
+      launchCheck: async () => checks.shift(),
+    }).then(() => undefined, (e: Error) => e);
+    return { commands, error, logs, checksLeft: checks.length };
+  } finally {
+    console.log = log;
+  }
+}
+
+test('ensureBrowserInstalled skips the system libraries when Chromium starts', async () => {
+  const result = await install({ ci: true, checks: [undefined] });
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.commands, ['install --only-shell chromium']);
+  assert.ok(result.logs.includes('✓ Chromium ready'));
+});
+
+test('ensureBrowserInstalled installs the full Chromium with --headed', async () => {
+  const result = await install({ ci: true, checks: [undefined], headed: true });
+  assert.deepEqual(result.commands, ['install chromium']);
+});
+
+test('ensureBrowserInstalled in CI installs the system libraries when Chromium cannot start, then checks again', async () => {
+  const result = await install({ ci: true, checks: [LIBS_MISSING, undefined] });
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.commands, ['install --only-shell chromium', 'install-deps chromium']);
+  assert.equal(result.checksLeft, 0);
+  assert.ok(result.logs.includes('✓ Chromium ready (system libraries installed)'));
+});
+
+test('ensureBrowserInstalled in CI fails when Chromium still cannot start after the system libraries', async () => {
+  const result = await install({ ci: true, checks: [LIBS_MISSING, LIBS_MISSING] });
+  assert.deepEqual(result.commands, ['install --only-shell chromium', 'install-deps chromium']);
+  assert.equal(result.error?.message, 'Chromium cannot start: Host system is missing dependencies to run browsers. Install the system libraries with "npx playwright install-deps chromium" and run again.');
+});
+
+test('ensureBrowserInstalled outside CI never installs the system libraries and says what to run', async () => {
+  const result = await install({ ci: false, checks: [LIBS_MISSING] });
+  assert.deepEqual(result.commands, ['install --only-shell chromium']);
+  assert.equal(result.error?.message, 'Chromium cannot start: Host system is missing dependencies to run browsers. Install the system libraries with "npx playwright install-deps chromium" and run again.');
+});
+
+test('ensureBrowserInstalled names the step that timed out', async () => {
+  const timedOut: BoundedResult = { ...ok, code: null, timedOut: true };
+  const download = await install({ ci: true, checks: [], results: { 'install --only-shell chromium': timedOut } });
+  assert.equal(download.error?.message, 'Chromium download did not finish within 180 s (playwright install --only-shell chromium). The download host may be unavailable. Re-run the job, or install the browser beforehand and pass --skip-install.');
+
+  const deps = await install({ ci: true, checks: [LIBS_MISSING], results: { 'install-deps chromium': timedOut } });
+  assert.equal(deps.error?.message, 'Installing the system libraries for Chromium did not finish within 180 s (playwright install-deps chromium). The package mirror may be unavailable. Re-run the job later.');
+});
+
+test('ensureBrowserInstalled shows the kept output when an install step fails', async () => {
+  const result = await install({ ci: true, checks: [], results: { 'install --only-shell chromium': { ...ok, code: 1, output: 'Error: EACCES' } } });
+  assert.equal(result.error?.message, 'Failed to install Chromium (exit code 1).\nError: EACCES');
+});
+
+test('firstLine names the cause of a failed launch', () => {
+  assert.equal(firstLine(LIBS_MISSING), 'Host system is missing dependencies to run browsers');
+  assert.equal(firstLine("browserType.launch: Executable doesn't exist at /b/chrome-headless-shell\n╔═╗"), "browserType.launch: Executable doesn't exist at /b/chrome-headless-shell");
+  assert.equal(firstLine(''), 'unknown error');
+});
+
+test('ensureBrowserInstalled does not install system libraries for a missing executable', async () => {
+  const missing = "browserType.launch: Executable doesn't exist at /b/chrome-linux64/chrome\n╔═╗";
+  const result = await install({ ci: true, checks: [missing], headed: true });
+  assert.deepEqual(result.commands, ['install chromium']);
+  assert.equal(
+    result.error?.message,
+    "Chromium is not installed: browserType.launch: Executable doesn't exist at /b/chrome-linux64/chrome. Check that the install and the run use the same PLAYWRIGHT_BROWSERS_PATH.",
+  );
 });
