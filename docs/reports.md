@@ -6,7 +6,7 @@ This page describes the files a run writes and how to read them when a run fails
 
 | Directory | Contents |
 |---|---|
-| `playwright-snapshots/` | The cache, kept between runs: `urls.json` (the selected URLs), `selection.json` (the selection data; see [URL selection](#url-selection)), `plan.json` (the pre-flight results), `.cache-hash.json`, `baseline-complete.json` (only with a [complete baseline](baseline-and-cache.md#complete-baseline)) and the baseline screenshots. See [Baseline and cache](baseline-and-cache.md). |
+| `playwright-snapshots/` | The cache, kept between runs: `urls.json` (the selected URLs), `selection.json` (the selection data; see [URL selection](#url-selection)), `plan.json` (the pre-flight results, and what the baseline capture recorded per URL), `.cache-hash.json`, `baseline-complete.json` (only with a [complete baseline](baseline-and-cache.md#complete-baseline)) and the baseline screenshots. See [Baseline and cache](baseline-and-cache.md). |
 | `playwright-report/` | The HTML report, `results.json` (Playwright's JSON report), `summary.md` and `summary.json`. `--output` sets another directory. |
 | `playwright-tmp/` | Temporary test artifacts of Playwright (screenshots, and traces of failed tests). Playwright clears it at the start of each run. |
 
@@ -37,10 +37,11 @@ The run writes `summary.md` and `summary.json` to the output directory. `summary
 9. "Not tested (stopped early)" or "Not tested (run invalid)": tests that did not run to the end. The title is "Not tested" when the test phase ended early for another reason.
 10. "Flaky (passed on retry)".
 11. "Capped captures (bottom not compared)": pages taller than the [capture height](how-it-works.md#capture-height), with their height on the test host. This is a note; it does not fail the run.
-12. "Pre-flight notes"; see [Pre-flight notes and plan.json](#pre-flight-notes-and-planjson).
-13. "URL selection", folded; see [URL selection](#url-selection).
+12. "Only on the test host (report only)": broken resources and JS errors that the reference host did not have; see [Test-only report](test-only-report.md). It does not fail the run.
+13. "Pre-flight notes"; see [Pre-flight notes and plan.json](#pre-flight-notes-and-planjson).
+14. "URL selection", folded; see [URL selection](#url-selection).
 
-Items 3 and 5 to 12 appear only when they have entries.
+Items 3 and 5 to 13 appear only when they have entries.
 
 ### Baseline line
 
@@ -63,6 +64,7 @@ The line says where the baseline of the run comes from:
 | `passed`, `failed`, `flaky`, `notRun`, `total` | Test counts. `passed` includes the flaky tests; `notRun` are the tests that did not run to the end. |
 | `stoppedEarly` | Only after an early stop: `budget` (the number of failed tests that stops the phase), `failedUrls`, `totalUrls` and `notTested` (the URLs not tested and not failed). |
 | `invalid` | Only after an invalid run: `referenceFailed` (tests whose reference was unavailable or whose capture failed), `total`, and `reasons` (the number of tests per reason). |
+| `testOnly` | Totals of the test-only report; see [its fields](test-only-report.md#in-summaryjson). |
 | `baseline` | `source` (`captured` or `reused`), `complete`, and `createdAt` for a complete baseline. |
 | `outcomes[]` | One entry per URL and viewport; see [Outcomes](#outcomes). |
 | `preflightNotes[]` | `url` and `notes` of every URL with pre-flight notes. |
@@ -77,6 +79,7 @@ The line says where the baseline of the run comes from:
 | `message`, `reason` | The error of a failed test, and its kind: `diff`, `unstable`, `timeout` or `error`. |
 | `noBaseline`, `noBaselineKind` | Why the test has no baseline, and the kind: `unavailable` (reference unavailable), `capture` (the capture failed) or `config` (an extra path was not found). |
 | `capture` | `pageHeight` and `capturedHeight` in px on the test host, for every compared URL. |
+| `testOnly` | What occurred on the test host only; see [its fields](test-only-report.md#in-summaryjson). |
 
 ## URL selection
 
@@ -109,6 +112,7 @@ This is the sentence for the [example](url-selection.md#example); the homepage a
 | `extraPath` | `true` for a URL from `extraPaths`. |
 | `referenceBlocked` | Why the reference is not loaded in the browser; the URL fails with this reason. |
 | `baselineFailed` | Why there is no baseline, per viewport. |
+| `referenceCapture` | The broken resources and JS errors of the reference capture, per viewport: `broken`, `jsErrors` and their number before the [limits](test-only-report.md#limits), `brokenTotal` and `jsErrorsTotal`. |
 
 The pre-flight notes are:
 
@@ -133,6 +137,7 @@ Go through the sections of `summary.md`:
 - **Not tested.** The run is invalid, it stopped early because too many tests failed, or the test phase was interrupted. After an invalid run, fix the reference host first. After an early stop, look at the failed pages first: after a broken deploy they often share one cause. To see every difference, set `"failFast": false`; see [Early stop](how-it-works.md#early-stop).
 - **Flaky (passed on retry).** These tests passed and do not fail the run. A page that is often flaky is a candidate for `mask`, `hide` or `exclude`.
 - **Capped captures.** Raise `maxCaptureHeight` when the bottom of these pages matters.
+- **Only on the test host.** These do not fail the run, but they can explain a visual difference, for example a stylesheet that is missing on the test host.
 - **Pre-flight notes.** Differences between the hosts that pre-flight found before the screenshots. Use `exclude` for URLs where they are expected; extra paths ignore `exclude`.
 - **URL selection.** Check that the tested pages are the ones you expect; see [URL selection](url-selection.md).
 

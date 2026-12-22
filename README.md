@@ -72,6 +72,7 @@ The action sets up Node.js, restores the cached baseline, runs the CLI with the 
 - [How a run works](docs/how-it-works.md): pre-flight, capture, request headers, blocked hosts, masking and hiding, comparison, retries.
 - [Baseline and cache](docs/baseline-and-cache.md): where the baseline comes from and when it is regenerated.
 - [Reports](docs/reports.md): the files a run writes, the summary and how to read a failed run.
+- [Test-only report](docs/test-only-report.md): broken resources and JS errors that occur on the test host only.
 - [Upgrading](docs/upgrading.md): changes that need attention, per version.
 
 ## Requirements

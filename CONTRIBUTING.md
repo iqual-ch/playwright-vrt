@@ -39,7 +39,7 @@ npm run dev -- run --config playwright-vrt.config.json
    - Config keys: `docs/configuration.md`, one row per key in the order of `CONFIG_KEYS`.
    - CLI flags and exit codes: `docs/cli.md`.
    - Action inputs and outputs: `docs/github-action.md`, in the order of `action.yml`.
-   - Report files and fields: `docs/reports.md`.
+   - Report files and fields: `docs/reports.md`, those of the test-only report: `docs/test-only-report.md`.
 3. A table row says what a thing is in two lines at most. Behaviour goes into the topic page.
 4. Lists that live in the code (built-in hosts and selectors) are described and linked, not copied.
 5. A change that alters behaviour or needs action adds a note under `## Unreleased` in `docs/upgrading.md`, and adds that heading above the newest version if there is none. The release commit renames the heading to the version.

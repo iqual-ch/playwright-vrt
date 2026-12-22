@@ -62,7 +62,7 @@ npx @iqual/playwright-vrt run --test https://staging.example.com
 
 ## Exit codes
 
-- `0`: every test ran and none failed. A test that passed on a retry (flaky) counts as passed.
+- `0`: every test ran and none failed. A test that passed on a retry (flaky) counts as passed. [Capped captures](how-it-works.md#capture-height) and the [test-only report](test-only-report.md) never change the exit code.
 - `1`: at least one test failed or was not tested. The page differs from the baseline, has no baseline from the reference host, could not be captured on the test host, or was not tested after an [early stop](how-it-works.md#early-stop). See [Reading a failed run](reports.md#reading-a-failed-run).
 - `2`: the run stopped with an error:
   - neither `--config` nor `--test` is given;
