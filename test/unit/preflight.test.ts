@@ -88,8 +88,8 @@ test('a Cloudflare challenge on the reference adds a note and marks the entry as
   const reference = new Map([[pathOf(url), probe({ status: 403, finalUrl: 'https://ref.example/a', challenge: 'cloudflare' })]]);
   const test_ = new Map([[pathOf(url), probe({ status: 200, finalUrl: 'https://test.example/a' })]]);
   const plan = buildPlan([url], config, reference, test_);
-  assert.equal(plan.entries[0].referenceBlocked, 'reference blocked by a Cloudflare challenge (HTTP 403)');
-  assert.deepEqual(plan.entries[0].notes, ['reference blocked by a Cloudflare challenge (HTTP 403)']);
+  assert.equal(plan.entries[0].referenceBlocked, 'reference unavailable: Cloudflare challenge (HTTP 403)');
+  assert.deepEqual(plan.entries[0].notes, ['reference unavailable: Cloudflare challenge (HTTP 403)']);
 });
 
 test('a Cloudflare challenge on the test host only adds a note', () => {

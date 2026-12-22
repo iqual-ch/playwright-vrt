@@ -97,16 +97,10 @@ test.beforeEach(async ({ page }) => {
 // Create a test for each URL
 for (const entry of entries) {
   test(`VRT: ${entry.url}`, async ({ page }, testInfo) => {
-    // Without a baseline there is nothing to compare; the summary reports the URL from plan.json.
-    if (phase === 'test') {
-      const reason = entry.baselineFailed?.[testInfo.project.name];
-      test.skip(!!reason, `no baseline: ${reason}`);
-    }
-
-    // A reference behind a bot challenge gets no baseline; the reason ends up in the summary.
-    if (phase === 'baseline' && entry.referenceBlocked) {
-      throw new Error(entry.referenceBlocked);
-    }
+    // Without a baseline there is nothing to compare, and a reference that pre-flight found blocked is not
+    // captured; the runner sets the reason in plan.json before either phase, and the summary reports it.
+    const reason = entry.baselineFailed?.[testInfo.project.name];
+    test.skip(!!reason, `no baseline: ${reason}`);
 
     // Wait for `load`, then give the network a bounded chance to settle; `networkidle` alone can hang on polling widgets.
     if (phase === 'baseline') await gotoReference(page, entry.path);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, describeFailure, failureBudget, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, noBaselineKind, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -277,6 +277,38 @@ test('summarize fails a URL skipped for a missing baseline, with the reason from
   const outcome = results.outcomes.find(o => o.url === 'https://x/b');
   assert.equal(outcome?.status, 'failed');
   assert.equal(outcome?.noBaseline, 'timeout');
+});
+
+test('noBaselineKind: the reference host, a page the config names, or the capture', () => {
+  const challenge = 'reference unavailable: Cloudflare challenge (HTTP 403)';
+  const missing = 'extra path not found on the reference host (HTTP 404)';
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a', referenceBlocked: challenge }, challenge), 'unavailable');
+  assert.equal(noBaselineKind(undefined, 'reference unavailable: HTTP 503'), 'unavailable');
+  assert.equal(noBaselineKind(undefined, 'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/a'), 'unavailable');
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a', referenceBlocked: missing }, missing), 'config');
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a' }, 'screenshot timeout after 30 s'), 'capture');
+  assert.equal(noBaselineKind(undefined, 'baseline capture did not finish'), 'capture');
+});
+
+test('writeSummary lists unavailable reference URLs apart from other missing baselines', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const p = plan([
+    { url: 'https://x/a', path: '/a', baselineFailed: { desktop: 'reference unavailable: HTTP 503' } },
+    { url: 'https://x/b', path: '/b', baselineFailed: { desktop: 'screenshot timeout after 30 s' } },
+    { url: 'https://x/c', path: '/c' },
+  ]);
+  const r = summarize(p.entries.map(e => ({ url: e.url, project: 'desktop', status: e.baselineFailed ? 'skipped' as const : 'passed' as const })), p);
+  assert.deepEqual(r.outcomes.map(o => o.noBaselineKind), ['unavailable', 'capture', undefined]);
+  const dir = tmpDir();
+  writeSummary(dir, config, r, p, { source: 'captured', complete: false, missing: 2 });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Reference unavailable (not compared)', '',
+    '- https://x/a [desktop]: reference unavailable: HTTP 503', '',
+    '### No baseline from the reference host', '',
+    '- https://x/b [desktop]: screenshot timeout after 30 s',
+  ].join('\n')), md);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8')).outcomes[0].noBaselineKind, 'unavailable');
 });
 
 test('summarize keeps a failed baseline per project', () => {

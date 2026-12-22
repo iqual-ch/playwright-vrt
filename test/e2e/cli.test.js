@@ -167,7 +167,9 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   }
 
   const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
-  assert.match(summaryMd, /### No baseline from the reference host/, `summary.md:\n${summaryMd}`);
+  // A connection reset on the reference is the reference's failure, not the capture's.
+  assert.match(summaryMd, /### Reference unavailable \(not compared\)/, `summary.md:\n${summaryMd}`);
+  assert.doesNotMatch(summaryMd, /### No baseline from the reference host/, `summary.md:\n${summaryMd}`);
   assert.ok(summaryMd.includes(brokenUrl), `summary.md names ${brokenUrl}:\n${summaryMd}`);
   assert.doesNotMatch(summaryMd, /### Visual differences/, `summary.md:\n${summaryMd}`);
 
@@ -178,6 +180,8 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   assert.ok(outcome, `outcome for ${brokenUrl}: ${JSON.stringify(summary.outcomes)}`);
   assert.equal(outcome.status, 'failed');
   assert.ok(outcome.noBaseline, `outcome carries noBaseline: ${JSON.stringify(outcome)}`);
+  assert.match(outcome.noBaseline, /^reference unavailable: page\.goto: net::ERR_/, JSON.stringify(outcome));
+  assert.equal(outcome.noBaselineKind, 'unavailable', JSON.stringify(outcome));
 
   // The test phase skips the URL without a baseline instead of capturing it.
   const testLoads = site.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document');
@@ -200,7 +204,7 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   ws.passed();
 });
 
-test('E: a reference URL behind a Cloudflare challenge gets no baseline and is named in the summary', { timeout: TEST_TIMEOUT }, async (t) => {
+test('E: a reference URL behind a Cloudflare challenge is not loaded, gets no baseline and is named in the summary', { timeout: TEST_TIMEOUT }, async (t) => {
   const reference = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS, challenge: ['/de/contact'] });
   const site = await startSite({ pages: PAGES, sitemap: SITEMAP, redirects: REDIRECTS });
   t.after(() => Promise.all([reference.close(), site.close()]));
@@ -218,9 +222,19 @@ test('E: a reference URL behind a Cloudflare challenge gets no baseline and is n
   assert.match(blocked.baselineFailed?.desktop || '', /Cloudflare challenge/, `the baseline failed with the challenge reason: ${JSON.stringify(blocked)}`);
 
   const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
-  assert.match(summaryMd, /### No baseline from the reference host/, `summary.md:\n${summaryMd}`);
+  assert.match(summaryMd, /### Reference unavailable \(not compared\)/, `summary.md:\n${summaryMd}`);
+  assert.doesNotMatch(summaryMd, /### No baseline from the reference host/, `summary.md:\n${summaryMd}`);
   assert.match(summaryMd, /### Pre-flight notes/, `summary.md:\n${summaryMd}`);
-  assert.ok(summaryMd.includes(`${blockedUrl} [desktop]: reference blocked by a Cloudflare challenge (HTTP 403)`), `summary.md names the reason:\n${summaryMd}`);
+  assert.ok(summaryMd.includes(`${blockedUrl} [desktop]: reference unavailable: Cloudflare challenge (HTTP 403)`), `summary.md names the reason:\n${summaryMd}`);
+  const outcome = readJson(path.join(cwd, 'playwright-report', 'summary.json')).outcomes.find((o) => o.url === blockedUrl);
+  assert.equal(outcome?.noBaselineKind, 'unavailable', JSON.stringify(outcome));
+
+  // The baseline phase skips the blocked URL: the browser never loads it on either host.
+  const loads = (host) => host.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document').length;
+  assert.equal(loads(reference), 0, `browser navigations to the blocked URL on the reference host\n${describeRun('run', run, cwd)}`);
+  assert.equal(loads(site), 0, `browser navigations to the blocked URL on the test host\n${describeRun('run', run, cwd)}`);
+  // So the pre-flight notes in the console do not claim that it is still tested.
+  assert.match(run.stdout, /Pre-flight notes for 1 URL\(s\) \(use "exclude"/, describeRun('run', run, cwd));
 
   // No interstitial screenshot becomes a golden.
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
@@ -472,6 +486,9 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
 
   assert.equal(outcome('/de/missing')?.status, 'failed', JSON.stringify(summary.outcomes));
   assert.equal(outcome('/de/missing').noBaseline, 'extra path not found on the reference host (HTTP 404)');
+  assert.equal(outcome('/de/missing').noBaselineKind, 'config');
+  // Pre-flight found it missing, so the browser never loads it on the reference host.
+  assert.ok(!reference.requests.some((r) => r.path === '/de/missing' && r.headers['sec-fetch-dest'] === 'document'), 'no browser navigation to the missing extra path');
   assert.equal(outcome('/de/news')?.status, 'passed', `a 404 from the sitemap only gets a note: ${JSON.stringify(summary.outcomes)}`);
   assert.deepEqual(summary.preflightNotes.find((n) => n.url === url('/de/news'))?.notes, ['reference HTTP 404', 'test HTTP 404']);
 
@@ -588,6 +605,10 @@ test('U: a reference URL that answers 503 to the browser gets no baseline and is
   const outcome = summary.outcomes.find((o) => o.url === unavailableUrl);
   assert.equal(outcome?.status, 'failed', JSON.stringify(summary.outcomes));
   assert.equal(outcome.noBaseline, 'reference unavailable: HTTP 503', JSON.stringify(outcome));
+  assert.equal(outcome.noBaselineKind, 'unavailable', JSON.stringify(outcome));
+  const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+  assert.ok(lines.includes('### Reference unavailable (not compared)'), lines.join('\n'));
+  assert.ok(lines.includes(`- ${unavailableUrl} [desktop]: reference unavailable: HTTP 503`), lines.join('\n'));
 
   const testLoads = site.requests.filter((r) => r.path === '/de/about' && r.headers['sec-fetch-dest'] === 'document');
   assert.equal(testLoads.length, 0, `the test host never loads the URL without a baseline\n${describeRun('run', run, cwd)}`);
