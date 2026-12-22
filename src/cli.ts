@@ -132,7 +132,7 @@ async function main() {
 
     // Ensure Chromium is installed (unless --skip-install)
     if (!args.skipInstall) {
-      await ensureBrowserInstalled(args.verbose);
+      await ensureBrowserInstalled({ verbose: args.verbose, headed: args.headed });
     }
 
     console.log('🚀 Starting Visual Regression Testing');

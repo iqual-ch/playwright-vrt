@@ -142,13 +142,29 @@ export function runBounded(command: string, args: string[], options: BoundedOpti
 const INSTALL_TIMEOUT_MS = 180_000;
 
 /**
+ * A headless launch uses the headless shell; only --headed needs the full
+ * Chromium, which is a download of 200 MB more.
+ */
+export function installArgs(headed?: boolean): string[] {
+  return headed
+    ? ['install', '--with-deps', 'chromium']
+    : ['install', '--with-deps', '--only-shell', 'chromium'];
+}
+
+export interface BrowserInstallOptions {
+  verbose?: boolean;
+  headed?: boolean;
+}
+
+/**
  * Ensure Chromium browser is installed for the pinned Playwright version.
- * Runs `playwright install chromium` using the package's own Playwright CLI,
+ * Runs `playwright install` using the package's own Playwright CLI,
  * guaranteeing the browser version matches the pinned dependency.
  *
  * This is idempotent — if the correct browser is already installed, it exits quickly.
  */
-export async function ensureBrowserInstalled(verbose?: boolean): Promise<void> {
+export async function ensureBrowserInstalled(options: BrowserInstallOptions = {}): Promise<void> {
+  const { verbose, headed } = options;
   const cliPath = resolvePlaywrightCli();
 
   console.log('🔧 Ensuring Chromium browser is installed...');
@@ -156,7 +172,7 @@ export async function ensureBrowserInstalled(verbose?: boolean): Promise<void> {
     console.log(`   Playwright CLI: ${cliPath}`);
   }
 
-  const args = ['install', '--with-deps', 'chromium'];
+  const args = installArgs(headed);
   let result: BoundedResult;
   try {
     result = await runBounded('node', [cliPath, ...args], { timeoutMs: INSTALL_TIMEOUT_MS, verbose });

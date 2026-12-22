@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { runBounded } from '../../src/browser.js';
+import { installArgs, runBounded } from '../../src/browser.js';
 
 const BROWSER_TS = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'browser.ts')).href;
 
@@ -107,4 +107,10 @@ test('runBounded: Ctrl-C on the host ends the child group as well', async () => 
   } finally {
     if (groupAlive(pid)) process.kill(-pid, 'SIGKILL');
   }
+});
+
+test('installArgs installs only the headless shell unless headed', () => {
+  assert.deepEqual(installArgs(), ['install', '--with-deps', '--only-shell', 'chromium']);
+  assert.deepEqual(installArgs(false), ['install', '--with-deps', '--only-shell', 'chromium']);
+  assert.deepEqual(installArgs(true), ['install', '--with-deps', 'chromium']);
 });
