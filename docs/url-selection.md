@@ -10,7 +10,7 @@ The URLs are chosen in three steps:
 2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept. Duplicates are removed; the first occurrence keeps its place.
 3. **Select** - The `extraPaths` come first and take their slots from `maxUrls`. If the other URLs fit into the remaining slots, all of them are tested; otherwise `selection` picks as many as fit.
 
-The tested URLs keep their sitemap order, after the extra paths. With a valid cache the stored list (`playwright-snapshots/urls.json`) is reused, so the selection only runs again when the cache is regenerated.
+The tested URLs keep their sitemap order, after the extra paths. The list is cached; see [When the cache is reused](baseline-and-cache.md#when-the-cache-is-reused).
 
 ## Strategies
 

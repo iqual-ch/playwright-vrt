@@ -4,21 +4,18 @@ This page lists the command-line options of `npx @iqual/playwright-vrt run`, wit
 
 ## Options
 
-```bash
-npx @iqual/playwright-vrt run \
-  --test <url>           # Test URL (required if no config)
-  --config <path>        # Config file (required if no --test)
-  --reference <url>      # Reference URL (optional, for comparison)
-  --output <dir>         # Output directory
-  --max-urls <number>    # Limit URLs to test
-  --project <name>       # Test specific viewport only
-  --verbose              # Detailed logging
-  --update-baseline      # Force regenerate URLs and baseline snapshots
-  --skip-install         # Skip automatic Chromium installation
-  --clean                # Remove all cached data
-
-Note: If no --reference is provided and no baseline exists, you must use --update-baseline
-```
+| Option | Description |
+|---|---|
+| `--test <url>` | Test URL (required if no config) |
+| `--config <path>` | Config file (required if no --test) |
+| `--reference <url>` | Reference URL (optional, for comparison) |
+| `--output <dir>` | Output directory |
+| `--max-urls <number>` | Limit URLs to test |
+| `--project <name>` | Test specific viewport only |
+| `--verbose` | Detailed logging |
+| `--update-baseline` | Force regenerate URLs and baseline snapshots |
+| `--skip-install` | Skip automatic Chromium installation |
+| `--clean` | Remove all cached data |
 
 ## Exit codes
 

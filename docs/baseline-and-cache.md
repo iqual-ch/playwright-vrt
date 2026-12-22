@@ -38,6 +38,8 @@ The tool intelligently caches URLs and baseline snapshots based on your **config
 - If cache is invalid: automatically regenerates (config/test changed)
 - Only tests against `testUrl` (reference system not touched when cache is valid!)
 
+With a valid cache the stored list (`playwright-snapshots/urls.json`) is reused, so the selection only runs again when the cache is regenerated.
+
 ## When the cache is regenerated
 
 The cache is automatically invalidated and regenerated when:

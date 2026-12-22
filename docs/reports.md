@@ -8,6 +8,10 @@ This page describes the files a run writes and how to read them when a run fails
 - `playwright-report/` - HTML test report + results
 - `playwright-tmp/` - Temporary test artifacts (auto-cleared)
 
+## Summary
+
+The run writes `summary.md` and `summary.json` to the output directory: the visual differences with their pixel count, the missing baselines with reasons, the pre-flight notes and the [URL selection](#url-selection).
+
 ## URL selection
 
 `summary.md` ends with a folded "URL selection" block: one sentence with the strategy, how many URLs were tested out of how many (extra paths counted apart) and the source, then a table with the URLs and picks per section. For example:
