@@ -121,22 +121,6 @@ Full config example (includes URLs + advanced settings):
 | `settle.scroll` | `true` | Scroll through the page once before the capture so lazy images and scroll-triggered effects fire identically on both sides. |
 | `settle.waitForImages` | `true` | Wait (max 10 s) until all `<img>` that can appear in the screenshot have loaded or failed. Lazy images are loaded right away; hidden or off-screen ones (closed tabs, slides outside the page width) are skipped. |
 
-### In the summary
-
-`summary.md` ends with a folded "URL selection" block: one sentence with the strategy, how many URLs were tested out of how many (extra paths counted apart) and the source, then a table with the URLs and picks per section. For example:
-
-> sectionRotation: 6 of the 18 sitemap URLs in 5 sections tested (18 in the sitemap before include/exclude).
-
-`summary.json` has the same data under `selection`, and `playwright-snapshots/selection.json` keeps it for cached runs:
-
-| Field | Meaning |
-|---|---|
-| `strategy` | The `selection` used. |
-| `source` | `sitemap`, or `crawl` when the crawler fallback was used. |
-| `total` | URLs in the source, before `include`/`exclude` and before duplicates are removed. |
-| `filtered` | Distinct URLs the selection picked from: the filtered source URLs plus the extra paths not among them. |
-| `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`. |
-
 ### Upgrading to 0.8
 
 `sectionRotation` is the new default. On most sites with more than `maxUrls` URLs (after `include`/`exclude`) it tests other URLs than 0.7, and they get new baselines. `exclude`, `mask` or `hide` settings tuned for the old URLs may need a look: check the section table and the results of the first run. To keep the previous picks, set `"selection": "ordered"`.
@@ -217,12 +201,6 @@ npx @iqual/playwright-vrt run --config config.json --update-baseline
 
 This regenerates both URLs and baseline snapshots from the reference system regardless of cache validity.
 
-**Directory structure:**
-
-- `playwright-snapshots/` - Cached URLs (`urls.json`, `selection.json`) + baseline screenshots + `plan.json` (cache this in CI!)
-- `playwright-report/` - HTML test report + results
-- `playwright-tmp/` - Temporary test artifacts (auto-cleared)
-
 ## GitHub Actions
 
 This project provides a composite GitHub Action for easy integration. It handles Node.js setup, baseline caching, running the tests, and uploading the report artifact.
@@ -247,7 +225,7 @@ This project provides a composite GitHub Action for easy integration. It handles
 | `working-directory` | Working directory for the VRT run | No | `.` |
 | `summary-retention-days` | Retention of the small `<report-name>-summary` artifact (`summary.md`, `summary.json`, `results.json`, `plan.json`) | No | `90` |
 
-The action appends `summary.md` (with the folded [URL selection](#in-the-summary) at the end) to the GitHub step summary and uploads it as a separate, long-lived artifact so post-mortems survive the retention period of the full report.
+The action appends `summary.md` (with the folded [URL selection](docs/reports.md#url-selection) at the end) to the GitHub step summary and uploads it as a separate, long-lived artifact so post-mortems survive the retention period of the full report.
 
 ## How It Works
 
@@ -256,7 +234,7 @@ The action appends `summary.md` (with the folded [URL selection](#in-the-summary
 3. **Pre-flight** - One request per URL on both hosts (warm-up, redirects, status log)
 4. **Create baseline** - Screenshot all URLs from `referenceUrl` (cached after first run). URLs whose reference screenshot fails (timeout, unstable page, HTTP error) are listed with the reason and fail in the test phase as "no baseline"; the test phase never writes a baseline, so a test screenshot can't become the golden.
 5. **Run tests** - Screenshot all URLs from `testUrl` and compare. Before each capture the page is scrolled through once, images and fonts are awaited, third-party hosts from `blockHosts` are blocked, and `mask`/`hide` selectors are applied. A throwaway full-page capture settles what the capture itself triggers (resize handlers, lazy images).
-6. **Generate report** - Playwright HTML report with diffs, plus `summary.md` / `summary.json` (visual differences with their pixel count, missing baselines with reasons, pre-flight notes, the [URL selection](#in-the-summary)) in the output directory.
+6. **Generate report** - Playwright HTML report with diffs, plus `summary.md` / `summary.json` (visual differences with their pixel count, missing baselines with reasons, pre-flight notes, the [URL selection](docs/reports.md#url-selection)) in the output directory.
 
 All URLs and baseline snapshots are cached in `playwright-snapshots/` to minimize load on your production system.
 
