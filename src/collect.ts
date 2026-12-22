@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
 import * as fs from 'fs';
-import Sitemapper from 'sitemapper';
 import micromatch from 'micromatch';
 import { chromium } from 'playwright';
 import type { VRTConfig } from './config.js';
+import { readSitemaps, type SitemapProblem } from './sitemap.js';
 import { countCandidates, extraPathsWarning, resolvePaths, selectWithExtraPaths, type SectionStat, type SelectionStrategy } from './select.js';
 
 export interface URLCollectionResult {
@@ -58,21 +58,19 @@ export async function collectURLs(config: VRTConfig): Promise<URLCollectionResul
 
 export async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<string[]> {
   const sitemapUrl = new URL(sitemapPath, baseUrl).toString();
+  const { entries, problems } = await readSitemaps([sitemapUrl], { headers, referenceHost: new URL(baseUrl).hostname });
 
-  const sitemap = new Sitemapper({
-    url: sitemapUrl,
-    timeout: 15000,
-    requestHeaders: headers,
-  });
-
-  const { sites, errors } = await sitemap.fetch();
-
-  if (!sites || sites.length === 0) {
-    const detail = errors && errors.length > 0 ? errors.map((e: any) => e.message || e.type || String(e)).join('; ') : 'No URLs found in sitemap';
-    throw new Error(detail);
+  if (entries.length === 0) {
+    throw new Error(problems.length > 0 ? problems.map(describeProblem).join('; ') : 'No URLs found in sitemap');
   }
+  // The run goes on with what was read.
+  for (const problem of problems) console.warn(`⚠️ Sitemap incomplete: ${describeProblem(problem)}`);
 
-  return sites;
+  return entries.map(entry => entry.loc);
+}
+
+function describeProblem(problem: SitemapProblem): string {
+  return `${problem.url}: ${problem.message}`;
 }
 
 async function crawlWebsite(

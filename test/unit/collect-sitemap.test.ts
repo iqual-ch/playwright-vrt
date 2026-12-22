@@ -217,3 +217,34 @@ test('collectFromSitemap: tries again after a 500', async (t) => {
   assert.deepEqual(await collectFromSitemap(host.origin, '/sitemap.xml', {}), ['https://a.example/after-retry']);
   assert.equal(host.requests.length, 3);
 });
+
+test('collectFromSitemap: warns once per problem and goes on with what was read', async (t) => {
+  const host = await serve(t, origin => ({
+    '/sitemap.xml': { body: index(`${origin}/1.xml`, `${origin}/missing.xml`, `${origin}/empty.xml`) },
+    '/1.xml': { body: locs('https://a.example/1a') },
+    '/empty.xml': { body: urlset('') },
+  }));
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  assert.deepEqual(await collectFromSitemap(host.origin, '/sitemap.xml', {}), ['https://a.example/1a']);
+  assert.deepEqual(warn.mock.calls.map(c => c.arguments[0]), [
+    `⚠️ Sitemap incomplete: ${host.origin}/missing.xml: HTTP 404`,
+    `⚠️ Sitemap incomplete: ${host.origin}/empty.xml: no <url> with a <loc>`,
+  ]);
+});
+
+test('collectFromSitemap: no warning when the sitemap is read completely', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  await read(t, locs('https://a.example/a'));
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test('collectFromSitemap: without a URL, the error names every problem', async (t) => {
+  const host = await serve(t, origin => ({
+    '/sitemap.xml': { body: index(`${origin}/missing.xml`, `${origin}/page.xml`) },
+    '/page.xml': { headers: { 'Content-Type': 'text/html' }, body: '<!DOCTYPE html><html><body>Not a sitemap</body></html>' },
+    '/loop.xml': { body: index(`${origin}/loop.xml`) },
+  }));
+  await assert.rejects(collectFromSitemap(host.origin, '/sitemap.xml', {}),
+    { message: `${host.origin}/missing.xml: HTTP 404; ${host.origin}/page.xml: no <urlset> or <sitemapindex>` });
+  await assert.rejects(collectFromSitemap(host.origin, '/loop.xml', {}), { message: 'No URLs found in sitemap' });
+});

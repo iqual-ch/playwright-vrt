@@ -6,11 +6,23 @@ This page explains which URLs a run tests and why.
 
 The URLs are chosen in three steps:
 
-1. **Collect** - All URLs of the sitemap at `sitemapPath`. `sitemapPath` is a path on the reference host or an absolute URL. Sitemap indexes are followed. The request times out after 15 s. If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
+1. **Collect** - All URLs of the sitemap at `sitemapPath`. `sitemapPath` is a path on the reference host or an absolute URL. Sitemap indexes are followed; see [Reading the sitemap](#reading-the-sitemap). If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
 2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept. Duplicates are removed; the first occurrence keeps its place.
 3. **Select** - The `extraPaths` come first and take their slots from `maxUrls`. If the other URLs fit into the remaining slots, all of them are tested; otherwise `selection` picks as many as fit.
 
 The tested URLs keep their sitemap order, after the extra paths. The list is cached; see [When the cache is reused](baseline-and-cache.md#when-the-cache-is-reused).
+
+## Reading the sitemap
+
+The sitemaps are read one after the other, in the order in which an index lists them. A sitemap listed twice is read once. Gzip files are unpacked. These limits apply:
+
+- Each sitemap may take 15 s, retries included, and may be 50 MB in size, unpacked.
+- A sitemap index is followed two levels deep.
+- Reading stops after 50 sitemaps, 100,000 URLs or 3 sitemaps that cannot be fetched. The sitemap that passes the 100,000 URLs is still read in full.
+
+A network error or a temporary HTTP status (such as 429 or 503) is tried again up to two times; a `Retry-After` header is respected. A sitemap that is cut off before its closing tag is not used at all.
+
+When a part cannot be read, the run goes on with the URLs that were read. The console names each gap in a line `Sitemap incomplete: <url>: <reason>`. Which hosts get the configured headers is described under [Request headers](how-it-works.md#request-headers).
 
 ## Strategies
 
