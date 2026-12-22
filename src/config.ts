@@ -4,6 +4,12 @@ import * as fs from 'fs';
 import { createHash } from 'crypto';
 import { isSelectionStrategy, SELECTION_STRATEGIES, type SelectionStrategy } from './select.js';
 
+export const LANGUAGE_MODES = ['weighted', 'off'] as const;
+export type LanguageMode = typeof LANGUAGE_MODES[number];
+
+/** A language code such as "de" or "fr-CH"; compared in lower case. */
+const LANGUAGE_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
+
 export interface VRTConfig {
   referenceUrl: string;
   testUrl: string;
@@ -13,6 +19,10 @@ export interface VRTConfig {
   selection?: SelectionStrategy;
   /** Paths always tested in addition to the sitemap (ignoring include/exclude); they count against maxUrls. */
   extraPaths?: string[];
+  /** With sectionRotation on a site in several languages: "weighted" gives each language a share of maxUrls, "off" selects as 0.8. */
+  languages?: LanguageMode;
+  /** Language code of the main language; by default the language with the most sitemap URLs. */
+  mainLanguage?: string;
   exclude?: string[];
   include?: string[];
   crawlOptions?: {
@@ -66,6 +76,8 @@ const CONFIG_KEYS: Record<keyof VRTConfig, true> = {
   maxUrls: true,
   selection: true,
   extraPaths: true,
+  languages: true,
+  mainLanguage: true,
   exclude: true,
   include: true,
   crawlOptions: true,
@@ -192,6 +204,7 @@ export const DEFAULT_CONFIG: Partial<VRTConfig> = {
   sitemapPath: '/sitemap.xml',
   maxUrls: 25,
   selection: 'sectionRotation',
+  languages: 'weighted',
   exclude: [],
   include: ['*'],
   crawlOptions: {
@@ -363,6 +376,14 @@ export function validateConfig(config: VRTConfig): void {
 
   if (config.selection !== undefined && !isSelectionStrategy(config.selection)) {
     throw new Error(`selection must be one of: ${SELECTION_STRATEGIES.join(', ')}`);
+  }
+
+  if (config.languages !== undefined && !(LANGUAGE_MODES as readonly unknown[]).includes(config.languages)) {
+    throw new Error(`languages must be one of: ${LANGUAGE_MODES.join(', ')}`);
+  }
+
+  if (config.mainLanguage !== undefined && (typeof config.mainLanguage !== 'string' || !LANGUAGE_CODE.test(config.mainLanguage))) {
+    throw new Error('mainLanguage must be a language code such as "de" or "fr-CH"');
   }
 
   if (config.extraPaths !== undefined) {
