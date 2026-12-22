@@ -69,24 +69,6 @@ npx @iqual/playwright-vrt run --config ./playwright-vrt.config.json
 
 The local cache is now tied to the CLI version, so the first run after the upgrade regenerates the URLs. A run without a reference URL (testing a site against its own baseline) then stops with "No baseline snapshots found"; run it once with `--update-baseline`.
 
-## CLI Options
-
-```bash
-npx @iqual/playwright-vrt run \
-  --test <url>           # Test URL (required if no config)
-  --config <path>        # Config file (required if no --test)
-  --reference <url>      # Reference URL (optional, for comparison)
-  --output <dir>         # Output directory
-  --max-urls <number>    # Limit URLs to test
-  --project <name>       # Test specific viewport only
-  --verbose              # Detailed logging
-  --update-baseline      # Force regenerate URLs and baseline snapshots
-  --skip-install         # Skip automatic Chromium installation
-  --clean                # Remove all cached data
-
-Note: If no --reference is provided and no baseline exists, you must use --update-baseline
-```
-
 ## Caching & Performance
 
 ## Baseline Behavior
@@ -177,12 +159,6 @@ The action appends `summary.md` (with the folded [URL selection](docs/reports.md
 6. **Generate report** - Playwright HTML report with diffs, plus `summary.md` / `summary.json` (visual differences with their pixel count, missing baselines with reasons, pre-flight notes, the [URL selection](docs/reports.md#url-selection)) in the output directory.
 
 All URLs and baseline snapshots are cached in `playwright-snapshots/` to minimize load on your production system.
-
-## Exit Codes
-
-- `0` - All tests passed
-- `1` - Visual differences detected, or URLs without a baseline from the reference host
-- `2` - Configuration or runtime error, no baseline could be created at all, or Playwright ended without results (for example when its process was killed)
 
 ## Development
 
