@@ -60,10 +60,11 @@ runs:
       shell: bash
       run: echo "version=$(npm view @iqual/playwright-vrt version)" >> "$GITHUB_OUTPUT"
 
-    # Saved only when the job succeeds, so a failed run never caches a broken baseline.
+    # Saved by "Save baseline cache" below, only when the CLI marked the baseline complete.
     - name: Restore baseline cache
+      id: baseline-cache
       if: inputs.cache == 'true'
-      uses: actions/cache@v5
+      uses: actions/cache/restore@v5
       with:
         path: ${{ inputs.working-directory }}/playwright-snapshots
         key: vrt-baseline-${{ inputs.cache-key }}-${{ steps.cli-version.outputs.version }}-${{ hashFiles(inputs.working-directory != '.' && format('{0}/{1}', inputs.working-directory, inputs.config) || inputs.config) }}
@@ -86,12 +87,25 @@ runs:
           cat playwright-report/summary.md >> "$GITHUB_STEP_SUMMARY"
         fi
 
+        # The CLI writes the marker once every URL got a baseline (0.8 and older never write it).
+        if [ -f playwright-snapshots/baseline-complete.json ]; then
+          echo "baseline=complete" >> "$GITHUB_OUTPUT"
+        fi
+
         if [ "$EXIT_CODE" -eq 0 ]; then
           echo "result=passed" >> "$GITHUB_OUTPUT"
         else
           echo "result=failed" >> "$GITHUB_OUTPUT"
           exit $EXIT_CODE
         fi
+
+    # Also after a failed comparison, so a re-run compares against the same baseline. Never a partial baseline.
+    - name: Save baseline cache
+      if: ${{ !cancelled() && inputs.cache == 'true' && steps.baseline-cache.outputs.cache-hit != 'true' && steps.run-vrt.outputs.baseline == 'complete' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ inputs.working-directory }}/playwright-snapshots
+        key: ${{ steps.baseline-cache.outputs.cache-primary-key }}
 
     - name: Upload VRT report
       if: always() && inputs.upload-report == 'true'

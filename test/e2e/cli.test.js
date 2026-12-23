@@ -14,9 +14,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const CLI = path.join(REPO_ROOT, 'dist', 'src', 'cli.js');
 
 const HEADER = 'x-automated-by';
+// Written to playwright-snapshots/ when every URL got a baseline.
+const MARKER = 'baseline-complete.json';
 const HEADER_VALUE = 'iqual/playwright-vrt';
 
-// Each scenario runs Playwright twice (baseline + test) with retries; leave room for CI=true (retries: 2).
+// Each scenario runs Playwright twice (baseline + test) with retries; leave room for CI=true (baseline retries: 2).
 const TEST_TIMEOUT = 240_000;
 const CLI_TIMEOUT = 210_000;
 // IMAGES_TIMEOUT in tests/vrt.spec.js
@@ -66,6 +68,12 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
   assert.equal(pngs.length, 3, `three baseline snapshots: ${JSON.stringify(pngs)}`);
 
+  // Every URL got a baseline, so it is marked complete.
+  const marker = readJson(path.join(cwd, 'playwright-snapshots', MARKER));
+  assert.equal(marker.tests, 3, JSON.stringify(marker));
+  assert.ok(summaryMd.split('\n').includes('Baseline: captured in this run'), `summary.md:\n${summaryMd}`);
+  assert.deepEqual(summary.baseline, { source: 'captured', complete: true, createdAt: marker.createdAt });
+
   // Every request to either host (sitemap, pre-flight, browser) carries the automation header.
   assert.ok(reference.requests.some((r) => r.path === '/sitemap.xml'), 'the sitemap was fetched from the reference host');
   assert.ok(reference.requests.some((r) => r.path === '/de/about'), 'the reference host served /de/about');
@@ -87,6 +95,9 @@ test('A: identical sites (reference redirects / to /de/) pass; the cached second
   assert.equal(summary2.passed, 3, describeRun('second run', second, cwd));
   assert.equal(summary2.failed, 0, describeRun('second run', second, cwd));
   assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 3, 'no extra snapshots after the cached run');
+  assert.deepEqual(readJson(path.join(cwd, 'playwright-snapshots', MARKER)), marker, 'the cached run keeps the marker');
+  const summaryMd2 = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  assert.ok(summaryMd2.split('\n').includes(`Baseline: reused, captured ${marker.createdAt}`), `summary.md:\n${summaryMd2}`);
 
   ws.passed();
 });
@@ -99,8 +110,11 @@ test('B: a page that renders differently on the test host fails with a visual di
   const ws = keepOnFailure(t, cwd);
   const changedUrl = `${reference.origin}/de/about`;
 
-  const run = await runCli(cwd);
+  // CI=true: the test phase still retries a failed comparison only once.
+  const run = await runCli(cwd, { env: { CI: 'true' } });
   assert.equal(run.code, 1, describeRun('run', run, cwd));
+  const attempts = testAttempts(readJson(path.join(cwd, 'playwright-report', 'results.json')), changedUrl);
+  assert.equal(attempts, 2, `the changed URL is compared twice in the test phase\n${describeRun('run', run, cwd)}`);
 
   const summaryMd = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
   assert.match(summaryMd, /### Visual differences/, `summary.md:\n${summaryMd}`);
@@ -137,8 +151,11 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   const ws = keepOnFailure(t, cwd);
   const brokenUrl = `${reference.origin}/de/contact`;
 
-  const run = await runCli(cwd);
+  // CI=true: the baseline phase keeps two retries.
+  const run = await runCli(cwd, { env: { CI: 'true' } });
   assert.equal(run.code, 1, describeRun('run', run, cwd));
+  const referenceLoads = reference.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document').length;
+  assert.equal(referenceLoads, 3, `three page loads of the broken URL on the reference host\n${describeRun('run', run, cwd)}`);
 
   const plan = readJson(path.join(cwd, 'playwright-snapshots', 'plan.json'));
   const broken = plan.entries.find((e) => e.url === brokenUrl);
@@ -161,7 +178,10 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   assert.ok(outcome, `outcome for ${brokenUrl}: ${JSON.stringify(summary.outcomes)}`);
   assert.equal(outcome.status, 'failed');
   assert.ok(outcome.noBaseline, `outcome carries noBaseline: ${JSON.stringify(outcome)}`);
-  assert.match(outcome.message || '', /snapshot doesn't exist/i, `test phase fails on the missing snapshot: ${JSON.stringify(outcome)}`);
+
+  // The test phase skips the URL without a baseline instead of capturing it.
+  const testLoads = site.requests.filter((r) => r.path === '/de/contact' && r.headers['sec-fetch-dest'] === 'document');
+  assert.equal(testLoads.length, 0, `the test host never loads the URL without a baseline in the browser\n${describeRun('run', run, cwd)}`);
 
   // The test phase runs with updateSnapshots 'none': no golden is written for the URL without a baseline.
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
@@ -169,6 +189,10 @@ test('C: a URL the reference host cannot serve gets no baseline and fails in the
   assert.ok(pngs.every((p) => !p.includes('contact')), `no golden for the broken URL: ${JSON.stringify(pngs)}`);
 
   assert.match(run.stdout, /baseline screenshot\(s\) could not be captured/, describeRun('run', run, cwd));
+
+  assertNoMarker(cwd);
+  assert.ok(summaryMd.split('\n').includes('Baseline: captured in this run, incomplete (1 without a baseline)'), `summary.md:\n${summaryMd}`);
+  assert.deepEqual(summary.baseline, { source: 'captured', complete: false });
 
   ws.passed();
 });
@@ -199,6 +223,7 @@ test('E: a reference URL behind a Cloudflare challenge gets no baseline and is n
   const pngs = listPngs(path.join(cwd, 'playwright-snapshots'));
   assert.equal(pngs.length, SITEMAP.length - 1, `one snapshot per URL minus the blocked one: ${JSON.stringify(pngs)}`);
   assert.ok(pngs.every((p) => !p.includes('contact')), `no golden for the blocked URL: ${JSON.stringify(pngs)}`);
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -218,6 +243,7 @@ test('D: when no baseline can be created at all the CLI exits 2', { timeout: TES
   );
   assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 0, 'no snapshot was written');
   assert.ok(!fs.existsSync(path.join(cwd, 'playwright-report', 'summary.json')), 'no summary for an aborted run');
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -455,6 +481,7 @@ test('L: extra paths come first and count against maxUrls; a missing one fails, 
     lines.includes('<summary>sectionRotation: 6 of 20 URLs tested: 2 extra paths and 4 of the other 18 sitemap URLs in 5 sections (18 in the sitemap before include/exclude).</summary>'),
     `summary.md:\n${summaryMd}`,
   );
+  assertNoMarker(cwd);
 
   ws.passed();
 });
@@ -495,6 +522,42 @@ test('R: when the Playwright process of the test phase dies without results the 
   // Its results.json was removed before the test phase, and no summary is written for an aborted run.
   assert.ok(!fs.existsSync(path.join(cwd, 'custom-report', 'results.json')), 'stale results.json removed');
   assert.ok(!fs.existsSync(path.join(cwd, 'custom-report', 'summary.json')), 'no summary for an aborted run');
+
+  ws.passed();
+});
+
+test('S: the test phase stops once 30 % of the URLs failed and reports the rest as not tested', { timeout: TEST_TIMEOUT }, async (t) => {
+  // Ten URLs that all differ on the test host; one worker, so the stop comes after exactly three failed URLs.
+  const paths = Array.from({ length: 10 }, (_, i) => `/de/p${i + 1}`);
+  const pages = Object.fromEntries(paths.map((p) => [p, 'page.html']));
+  const reference = await startSite({ pages, sitemap: paths });
+  const site = await startSite({ pages, sitemap: paths, overrides: Object.fromEntries(paths.map((p) => [p, 'page-changed.html'])) });
+  t.after(() => Promise.all([reference.close(), site.close()]));
+  const cwd = makeWorkspace(reference.origin, site.origin, { workers: 1 });
+  const ws = keepOnFailure(t, cwd);
+
+  const run = await runCli(cwd);
+  assert.equal(run.code, 1, describeRun('run', run, cwd));
+  assert.equal(listPngs(path.join(cwd, 'playwright-snapshots')).length, 10, 'the baseline phase captures every URL');
+
+  const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.equal(summary.failed, 3, describeRun('run', run, cwd));
+  assert.equal(summary.notRun, 7, describeRun('run', run, cwd));
+  assert.equal(summary.passed, 0);
+  assert.equal(summary.total, 10);
+  assert.equal(summary.stoppedEarly?.budget, 3, JSON.stringify(summary.stoppedEarly));
+  assert.equal(summary.stoppedEarly.notTested.length, 7, JSON.stringify(summary.stoppedEarly));
+
+  const lines = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8').split('\n');
+  const hint = 'Set "failFast": false in the config to test every URL.';
+  assert.ok(lines.includes(`**Stopped early: 3 of 10 URLs failed; 7 not tested.** ${hint}`), lines.join('\n'));
+  assert.ok(lines.includes('| 0 | 3 | 7 | 10 |'), lines.join('\n'));
+  assert.ok(lines.includes('### Not tested (stopped early)'), lines.join('\n'));
+  assert.match(run.stdout, /Stopped early: 3 of 10 URLs failed, 7 not tested\./, describeRun('run', run, cwd));
+
+  // The browser loaded three URLs on the test host and no other.
+  const loaded = new Set(site.requests.filter((r) => r.headers['sec-fetch-dest'] === 'document').map((r) => r.path));
+  assert.equal(loaded.size, 3, `document requests on the test host: ${JSON.stringify([...loaded])}`);
 
   ws.passed();
 });
@@ -582,6 +645,18 @@ function listPngs(dir) {
   return out;
 }
 
+/** Number of attempts of the test of a URL in a Playwright JSON report. */
+function testAttempts(report, url) {
+  let attempts;
+  const walk = (suite) => {
+    for (const child of suite.suites || []) walk(child);
+    for (const spec of suite.specs || []) if (spec.title === `VRT: ${url}`) attempts = spec.tests[0].results.length;
+  };
+  walk(report);
+  assert.ok(attempts !== undefined, `results.json has a test for ${url}`);
+  return attempts;
+}
+
 /** Durations (ms) of every test attempt in a Playwright JSON report. */
 function testDurations(report) {
   const durations = [];
@@ -591,6 +666,10 @@ function testDurations(report) {
   };
   walk(report);
   return durations;
+}
+
+function assertNoMarker(cwd) {
+  assert.ok(!fs.existsSync(path.join(cwd, 'playwright-snapshots', MARKER)), 'a baseline with a missing URL is not marked complete');
 }
 
 function assertHeaderOnEveryRequest(requests, label) {
