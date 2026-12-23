@@ -36,9 +36,9 @@
   ],
   "dependencies": {
     "@playwright/test": "~1.64.0",
+    "fast-xml-parser": "4.5.7",
     "micromatch": "^4.0.5",
-    "playwright": "~1.64.0",
-    "sitemapper": "^3.2.6"
+    "playwright": "~1.64.0"
   },
   "devDependencies": {
     "@types/micromatch": "^4.0.6",

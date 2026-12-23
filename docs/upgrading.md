@@ -2,6 +2,17 @@
 
 This page lists, newest first, the changes of each release that alter behaviour or need action. The full list of changes is in the [GitHub releases](https://github.com/iqual-ch/playwright-vrt/releases).
 
+## Unreleased
+
+The CLI reads the sitemap with its own reader instead of the `sitemapper` package. A valid sitemap within the [limits](url-selection.md#reading-the-sitemap) gives the same URLs in the same order. These differences can matter:
+
+- A sitemap index is read up to the limits; before, all of its sitemaps were read. A larger index gives fewer URLs, so the selection can change.
+- A sitemap of an index that cannot be read is named in a warning. Before, the gap went unnoticed. A sitemap that is cut off is not used; before, the part up to the cut was.
+- Numeric character references such as `&#233;` in a URL are decoded. Before, most of them stayed as text.
+- A sitemap entry that is not an absolute URL is skipped. Before, it stopped the run with an error.
+- The sitemap requests send `extraHTTPHeaders` to the reference host only. A sitemap on another host that needs one of these headers, also after a redirect, cannot be read any more. The run goes on with the URLs of the other sitemaps, or with the crawler when there are none.
+- The requests have other standard headers, for example the `User-Agent` `node` and the `Accept-Language` `*`. Check firewall rules, and sites that choose the content of the sitemap by language.
+
 ## 0.8.1
 
 A run in which Playwright ends without results now stops with exit code 2. Before, when the Playwright process of the test phase was killed, the run could report "All visual tests passed" although nothing was compared. A run also stops with exit code 2 when Playwright fails outside a test although every test passed, or when it runs no test, for example because of a mistyped `--project`. See [Exit codes](cli.md#exit-codes).

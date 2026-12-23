@@ -46,7 +46,7 @@ The screenshot settings:
 
 ## Request headers
 
-The headers in `extraHTTPHeaders` are sent with the sitemap request, the pre-flight requests and the screenshots. During the screenshots they go to the reference and test hosts only. The crawler fallback sends them with every request the homepage makes, third-party hosts included. Own headers are merged with the default `X-Automated-By: iqual/playwright-vrt`.
+The headers in `extraHTTPHeaders` are sent with the sitemap requests, the pre-flight requests and the screenshots. During the screenshots they go to the reference and test hosts only. The sitemap requests send them to the hostname of the reference host only: a sitemap on another host gets none, whether `sitemapPath`, a sitemap index or a redirect leads there. After a redirect to another host or port, `Authorization` and `Cookie` are not sent any more. The crawler fallback sends them with every request the homepage makes, third-party hosts included. Own headers are merged with the default `X-Automated-By: iqual/playwright-vrt`.
 
 ## Blocked hosts
 
@@ -72,4 +72,4 @@ The test phase never writes a baseline, so a test screenshot cannot become the b
 
 - A failed test is retried once, or twice when the environment variable `CI` is set, as on GitHub Actions. A test that passes on a retry is reported as flaky and counts as passed.
 - Each test (one URL in one viewport) times out after 120 s.
-- The timeouts within a test are listed under [Capture](#capture), the timeout of a pre-flight request under [Pre-flight](#pre-flight).
+- The timeouts within a test are listed under [Capture](#capture), the timeout of a pre-flight request under [Pre-flight](#pre-flight), the timeout and the retries of a sitemap under [Reading the sitemap](url-selection.md#reading-the-sitemap).
