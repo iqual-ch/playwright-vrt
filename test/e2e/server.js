@@ -17,6 +17,8 @@ export const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)
  * @param {string[]} [options.challenge]             paths answered with a 403 Cloudflare challenge page
  * @param {Record<string, string>} [options.overrides] path -> fixture file served instead of pages[path]
  * @param {Record<string, number>} [options.delays]  path -> milliseconds before the response
+ * @param {Record<string, number>} [options.statuses] path -> HTTP status answered with a small error page
+ * @param {boolean} [options.browserOnly]            statuses apply to browser navigations only (sec-fetch-dest: document), not to pre-flight
  * @param {string} [options.fixtureDir]
  */
 export async function startSite(options) {
@@ -29,6 +31,8 @@ export async function startSite(options) {
     overrides = {},
     vars = {},
     delays = {},
+    statuses = {},
+    browserOnly = false,
     fixtureDir = FIXTURE_DIR,
   } = options;
 
@@ -50,6 +54,13 @@ export async function startSite(options) {
     if (challenge.includes(pathname)) {
       res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'cf-mitigated': 'challenge', 'Cache-Control': 'no-store' });
       res.end('<!doctype html><html><body><h1>Just a moment...</h1></body></html>');
+      return;
+    }
+
+    const status = statuses[pathname];
+    if (status && (!browserOnly || req.headers['sec-fetch-dest'] === 'document')) {
+      res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(`<!doctype html><html><body><h1>Error ${status}</h1><p>Service unavailable</p></body></html>`);
       return;
     }
 

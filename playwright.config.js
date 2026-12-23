@@ -27,7 +27,7 @@ export default {
   // A comparison gets one retry. The reference keeps two in CI: a missed baseline is lost for the whole run.
   retries: phase === 'baseline' && process.env.CI ? 2 : 1,
   workers: vrtConfig.workers || 3,
-  // goto (45 s) + settle + toHaveScreenshot (30 s) must fit
+  // goto (45 s) + settle + toHaveScreenshot (30 s) must fit; tests/vrt.spec.js raises it for a 60 s capture
   timeout: 120000,
 
   updateSnapshots: phase === 'baseline' ? 'all' : 'none',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, failureBudget, recordBaselineFailures, reusedBaseline, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, invalidResults, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
 import type { Plan } from '../../src/preflight.js';
 
@@ -127,6 +127,60 @@ test('parsePlaywrightResults reports the differing pixel count or the size misma
   assert.equal(outcomes.find(o => o.url === 'https://x/size')?.message, 'Expected an image 1920px by 5000px, received 1920px by 5100px. 12 pixels differ (ratio 0.01)');
 });
 
+// Messages as Playwright 1.64.1 writes them to results.json; call log lines are dimmed with ANSI codes.
+const dim = (line: string) => `\u001b[2m${line}\u001b[22m`;
+const matcherHeader = 'Error: \u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveScreenshot\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed';
+const expectLine = dim('  - Expect "toHaveScreenshot" with timeout 30000ms');
+const verifying = dim('    - verifying given screenshot expectation');
+const capture = [dim('  - taking page screenshot'), dim('    - disabled all CSS animations'), dim('  - waiting for fonts to load...'), dim('  - fonts loaded')];
+const compared = (line: string) => dim(`  - ${line}`);
+const pixelLine = '2345 pixels (ratio 0.01 of all image pixels) are different.';
+const sizeLine = 'Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels (ratio 0.01 of all image pixels) are different.';
+const failureMessages = {
+  diff: [matcherHeader, '', `  ${pixelLine}`, '', 'Call log:', expectLine, verifying, ...capture, compared(pixelLine), dim('  - waiting 100ms before taking screenshot'), ...capture, dim('  - captured a stable screenshot'), compared(pixelLine), ''],
+  size: [matcherHeader, '', `  ${sizeLine}`, '', 'Call log:', expectLine, verifying, ...capture, compared(sizeLine), dim('  - waiting 100ms before taking screenshot'), ...capture, dim('  - captured a stable screenshot'), compared(sizeLine), ''],
+  timeout: [matcherHeader, '', 'Timeout: 30000ms', '  Timeout 30000ms exceeded.', '', 'Call log:', expectLine, verifying, ...capture, compared(sizeLine), dim('  - waiting 100ms before taking screenshot'), dim('  - Timeout 30000ms exceeded.'), ''],
+  unstable: [matcherHeader, '', 'Timeout: 30000ms', '  Failed to take two consecutive stable screenshots.', '', 'Call log:', expectLine, verifying, ...capture, compared('6789 pixels (ratio 0.01 of all image pixels) are different.'), dim('  - waiting 100ms before taking screenshot'), ...capture, compared('5432 pixels (ratio 0.01 of all image pixels) are different.'), dim('  - waiting 250ms before taking screenshot'), ...capture, ''],
+  goto: ['TimeoutError: page.goto: Timeout 45000ms exceeded.', 'Call log:', dim('  - navigating to "https://www.example.com/de/", waiting until "load"'), ''],
+};
+
+test('describeFailure names the five failure shapes seen in CI runs', () => {
+  const described = Object.fromEntries(Object.entries(failureMessages).map(([name, lines]) => [name, describeFailure(lines.join('\n'))]));
+  assert.deepEqual(described, {
+    diff: { reason: 'diff', text: '2345 pixels differ (ratio 0.01)' },
+    size: { reason: 'diff', text: 'Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels differ (ratio 0.01)' },
+    timeout: { reason: 'timeout', text: 'screenshot timeout after 30 s; first comparison: Expected an image 1920px by 20000px, received 1920px by 20100px. 123456 pixels differ (ratio 0.01)' },
+    unstable: { reason: 'unstable', text: 'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 6789 pixels differ (ratio 0.01)' },
+    goto: { reason: 'error', text: 'TimeoutError: page.goto: Timeout 45000ms exceeded.' },
+  });
+});
+
+test('describeFailure: a screenshot timeout before any comparison has no comparison to name', () => {
+  const lines = [matcherHeader, '', 'Timeout: 30000ms', '  Timeout 30000ms exceeded.', '', 'Call log:', expectLine, verifying, ...capture, dim('  - Timeout 30000ms exceeded.'), ''];
+  assert.deepEqual(describeFailure(lines.join('\n')), { reason: 'timeout', text: 'screenshot timeout after 30 s' });
+});
+
+test('writeSummary lists visual differences apart from captures that failed on the test host', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'failed', message: '12 pixels differ (ratio 0.01)', reason: 'diff' },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', message: 'screenshot timeout after 30 s', reason: 'timeout' },
+    { url: 'https://x/c', project: 'desktop', status: 'failed', message: 'unstable page: no two consecutive screenshots matched within 30 s', reason: 'unstable' },
+    { url: 'https://x/d', project: 'desktop', status: 'failed', message: 'TimeoutError: page.goto: Timeout 45000ms exceeded.', reason: 'error' },
+  ], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Visual differences', '',
+    '- https://x/a [desktop]: 12 pixels differ (ratio 0.01)', '',
+    '### Capture failed on the test host', '',
+    '- https://x/b [desktop]: screenshot timeout after 30 s',
+    '- https://x/c [desktop]: unstable page: no two consecutive screenshots matched within 30 s',
+    '- https://x/d [desktop]: TimeoutError: page.goto: Timeout 45000ms exceeded.',
+  ].join('\n')), md);
+});
+
 function spec(url: string, status: string, results: any[] = [{ status: 'passed' }]) {
   return { title: `VRT: ${url}`, tests: [{ projectName: 'desktop', status, results }] };
 }
@@ -223,6 +277,38 @@ test('summarize fails a URL skipped for a missing baseline, with the reason from
   const outcome = results.outcomes.find(o => o.url === 'https://x/b');
   assert.equal(outcome?.status, 'failed');
   assert.equal(outcome?.noBaseline, 'timeout');
+});
+
+test('noBaselineKind: the reference host, a page the config names, or the capture', () => {
+  const challenge = 'reference unavailable: Cloudflare challenge (HTTP 403)';
+  const missing = 'extra path not found on the reference host (HTTP 404)';
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a', referenceBlocked: challenge }, challenge), 'unavailable');
+  assert.equal(noBaselineKind(undefined, 'reference unavailable: HTTP 503'), 'unavailable');
+  assert.equal(noBaselineKind(undefined, 'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/a'), 'unavailable');
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a', referenceBlocked: missing }, missing), 'config');
+  assert.equal(noBaselineKind({ url: 'https://x/a', path: '/a' }, 'screenshot timeout after 30 s'), 'capture');
+  assert.equal(noBaselineKind(undefined, 'baseline capture did not finish'), 'capture');
+});
+
+test('writeSummary lists unavailable reference URLs apart from other missing baselines', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const p = plan([
+    { url: 'https://x/a', path: '/a', baselineFailed: { desktop: 'reference unavailable: HTTP 503' } },
+    { url: 'https://x/b', path: '/b', baselineFailed: { desktop: 'screenshot timeout after 30 s' } },
+    { url: 'https://x/c', path: '/c' },
+  ]);
+  const r = summarize(p.entries.map(e => ({ url: e.url, project: 'desktop', status: e.baselineFailed ? 'skipped' as const : 'passed' as const })), p);
+  assert.deepEqual(r.outcomes.map(o => o.noBaselineKind), ['unavailable', 'capture', undefined]);
+  const dir = tmpDir();
+  writeSummary(dir, config, r, p, { source: 'captured', complete: false, missing: 2 });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Reference unavailable (not compared)', '',
+    '- https://x/a [desktop]: reference unavailable: HTTP 503', '',
+    '### No baseline from the reference host', '',
+    '- https://x/b [desktop]: screenshot timeout after 30 s',
+  ].join('\n')), md);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8')).outcomes[0].noBaselineKind, 'unavailable');
 });
 
 test('summarize keeps a failed baseline per project', () => {
@@ -349,6 +435,7 @@ test('playwrightArgs: --max-failures in the test phase only, and not with failFa
   assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 12 }), ['test', '--config', 'pw.config.js', '--max-failures', '4']);
   assert.deepEqual(playwrightArgs({ ...base, phase: 'test', tests: 9 }), ['test', '--config', 'pw.config.js']);
   assert.deepEqual(playwrightArgs({ ...base, phase: 'baseline', tests: 12 }), ['test', '--config', 'pw.config.js']);
+  assert.deepEqual(playwrightArgs({ ...base, phase: 'baseline', tests: 12, maxFailures: 2 }), ['test', '--config', 'pw.config.js', '--max-failures', '2']);
   assert.deepEqual(
     playwrightArgs({ ...base, vrtConfig: { ...config, failFast: false }, phase: 'test', tests: 12, project: 'mobile', headed: true }),
     ['test', '--config', 'pw.config.js', '--project', 'mobile', '--headed'],
@@ -385,4 +472,163 @@ test('reusedBaseline trusts a marker only when it counts the tests of the plan, 
 
   fs.writeFileSync(markerPath, '{');
   assert.deepEqual(reusedBaseline(markerPath, 3), { source: 'reused', complete: false });
+});
+
+// Ten URLs: two unavailable, one capture failure, one missing extra path, one stopped, five captured.
+function invalidPlan(): Plan {
+  const reasons: Record<string, Partial<Plan['entries'][number]>> = {
+    a: { referenceBlocked: 'reference unavailable: Cloudflare challenge (HTTP 403)', baselineFailed: { desktop: 'reference unavailable: Cloudflare challenge (HTTP 403)' } },
+    b: { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } },
+    c: { baselineFailed: { desktop: 'screenshot timeout after 30 s' } },
+    d: { referenceBlocked: 'extra path not found on the reference host (HTTP 404)', baselineFailed: { desktop: 'extra path not found on the reference host (HTTP 404)' } },
+    e: { baselineFailed: { desktop: 'baseline capture did not finish' } },
+  };
+  return plan('abcdefghij'.split('').map(x => ({ url: `https://x/${x}`, path: `/${x}`, ...reasons[x] })));
+}
+
+test('referenceFailures counts unavailable references and failed captures, not missing config pages or unfinished captures', () => {
+  assert.equal(referenceFailures(invalidPlan(), ['desktop']), 3);
+  assert.equal(referenceFailures(invalidPlan(), ['mobile']), 0);
+});
+
+test('invalidResults: the tests whose reference or capture failed are failed, the others were not compared', () => {
+  const r = invalidResults(invalidPlan(), ['desktop']);
+  assert.deepEqual({ failed: r.failed, notRun: r.notRun, passed: r.passed, total: r.total }, { failed: 4, notRun: 6, passed: 0, total: 10 });
+  assert.equal(r.outcomes.find(o => o.url === 'https://x/e')?.status, 'notRun');
+  assert.deepEqual(r.invalid, {
+    referenceFailed: 3,
+    total: 10,
+    reasons: {
+      'reference unavailable: Cloudflare challenge (HTTP 403)': 1,
+      'reference unavailable: HTTP 503': 1,
+      'screenshot timeout after 30 s': 1,
+      'extra path not found on the reference host (HTTP 404)': 1,
+      'baseline capture did not finish': 1,
+    },
+  });
+  assert.equal(invalidSentence(r), 'Run invalid: no baseline for 5 of 10 URLs (2 reference unavailable, 1 capture failed, 1 not found, 1 not captured). Nothing was compared.');
+});
+
+test('invalidSentence counts tests, not URLs, with several viewports', () => {
+  const p = plan(['a', 'b'].map(x => ({ url: `https://x/${x}`, path: `/${x}`, baselineFailed: { desktop: 'reference unavailable: HTTP 503', mobile: 'reference unavailable: HTTP 503' } })));
+  assert.equal(invalidSentence(invalidResults(p, ['desktop', 'mobile'])), 'Run invalid: no baseline for 4 of 4 tests (4 reference unavailable, 0 capture failed). Nothing was compared.');
+});
+
+test('invalidResults counts reasons without the URL of a navigation error or the pixels of a comparison', () => {
+  const failures = [
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/a',
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE at https://x/b',
+    'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 1200 pixels differ (ratio 0.01)',
+    'unstable page: no two consecutive screenshots matched within 30 s; first comparison: 3400 pixels differ (ratio 0.02)',
+    'reference unavailable: page.goto: Timeout 45000ms exceeded.',
+  ];
+  const p = plan(failures.map((reason, i) => ({ url: `https://x/${i}`, path: `/${i}`, baselineFailed: { desktop: reason } })));
+  assert.deepEqual(invalidResults(p, ['desktop']).invalid?.reasons, {
+    'reference unavailable: page.goto: net::ERR_EMPTY_RESPONSE': 2,
+    'unstable page: no two consecutive screenshots matched within 30 s': 2,
+    'reference unavailable: page.goto: Timeout 45000ms exceeded.': 1,
+  });
+});
+
+test('noCaptureLine: only when every test was tried and none was captured', () => {
+  const failed = (url: string, noBaseline: string) => ({ url, project: 'desktop', status: 'failed' as const, noBaseline });
+  const tried = [failed('https://x/a', 'reference unavailable: HTTP 503'), failed('https://x/b', 'reference unavailable: HTTP 503')];
+  assert.equal(noCaptureLine('https://r.example', 0, false, tried), 'Baseline could not be created for any URL on https://r.example. Reference host unreachable or every page unstable.');
+  assert.equal(noCaptureLine('https://r.example', 1, false, tried), undefined);
+  assert.equal(noCaptureLine('https://r.example', 0, true, tried), undefined);
+  // A stop of the baseline phase left a test unfinished: it was never tried.
+  assert.equal(noCaptureLine('https://r.example', 0, false, [...tried, failed('https://x/c', 'baseline capture did not finish')]), undefined);
+});
+
+test('storedRunInvalid: the baseline of a run that reached the budget or captured nothing is not reused', () => {
+  const failedAll = plan(['a', 'b', 'c'].map(x => ({ url: `https://x/${x}`, path: `/${x}`, baselineFailed: { desktop: 'reference unavailable: HTTP 503' } })));
+  const failedOne = plan(['a', 'b', 'c'].map((x, i) => ({ url: `https://x/${x}`, path: `/${x}`, ...(i === 0 ? { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } } : {}) })));
+  // The budget rule: three of ten tests failed on the reference.
+  assert.equal(storedRunInvalid(invalidPlan(), ['desktop'], 3), true);
+  assert.equal(storedRunInvalid(invalidPlan(), ['desktop'], 4), false);
+  // No test got a baseline: invalid also without a budget (failFast false or fewer than 10 tests).
+  assert.equal(storedRunInvalid(failedAll, ['desktop'], undefined), true);
+  assert.equal(storedRunInvalid(failedOne, ['desktop'], undefined), false);
+  // Another viewport's baseline is untouched by the failures of this one.
+  assert.equal(storedRunInvalid(failedAll, ['mobile'], undefined), false);
+  assert.equal(storedRunInvalid(undefined, ['desktop'], 3), false);
+  assert.equal(storedRunInvalid(plan([]), ['desktop'], undefined), false);
+});
+
+test('writeSummary: an invalid run says so below the Baseline line and in summary.json', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const p = plan('abcdefghij'.split('').map((x, i) => ({ url: `https://x/${x}`, path: `/${x}`, ...(i < 3 ? { baselineFailed: { desktop: 'reference unavailable: HTTP 503' } } : {}) })));
+  const r = invalidResults(p, ['desktop']);
+  const dir = tmpDir();
+  writeSummary(dir, config, r, p, { source: 'captured', complete: false, missing: 3 });
+  const lines = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8').split('\n');
+  const at = lines.indexOf('Baseline: captured in this run, incomplete (3 without a baseline)');
+  assert.deepEqual(lines.slice(at, at + 7), [
+    'Baseline: captured in this run, incomplete (3 without a baseline)',
+    '',
+    '**Run invalid: no baseline for 3 of 10 URLs (3 reference unavailable, 0 capture failed). Nothing was compared.**',
+    '',
+    '| Passed | Failed | Not tested | Total |',
+    '|---:|---:|---:|---:|',
+    '| 0 | 3 | 7 | 10 |',
+  ]);
+  assert.ok(lines.includes('### Reference unavailable (not compared)'), lines.join('\n'));
+  assert.ok(lines.includes('### Not tested (run invalid)'), lines.join('\n'));
+  const json = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8'));
+  assert.deepEqual(json.invalid, { referenceFailed: 3, total: 10, reasons: { 'reference unavailable: HTTP 503': 3 } });
+});
+
+function captureAttachment(record: unknown) {
+  return { name: 'vrt-capture', contentType: 'application/json', body: Buffer.from(JSON.stringify(record)).toString('base64') };
+}
+
+test('parsePlaywrightResults reads the capture of the last attempt from its "vrt-capture" attachment', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{
+      specs: [
+        spec('https://x/a', 'expected', [{ status: 'passed', attachments: [{ name: 'screenshot', path: '/tmp/a.png' }, captureAttachment({ pageHeight: 2400, capturedHeight: 2400 })] }]),
+        spec('https://x/b', 'unexpected', [
+          { status: 'failed', attachments: [captureAttachment({ pageHeight: 24000, capturedHeight: 16000 })] },
+          { status: 'failed', error: { message: 'Screenshot comparison failed' }, attachments: [captureAttachment({ pageHeight: 23990, capturedHeight: 16000 })] },
+        ]),
+        spec('https://x/c', 'expected', [{ status: 'passed', attachments: [captureAttachment({})] }]),
+        spec('https://x/d', 'expected', [{ status: 'passed', attachments: [{ name: 'vrt-capture', body: 'not json' }] }]),
+        spec('https://x/e', 'skipped', [{ status: 'skipped' }]),
+      ],
+    }],
+  });
+  const outcomes = parsePlaywrightResults(outputDir);
+  assert.deepEqual(outcomes.map(o => o.capture), [
+    { pageHeight: 2400, capturedHeight: 2400 },
+    { pageHeight: 23990, capturedHeight: 16000 },
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+test('writeSummary lists the captures that ended at the cap, and summary.json has every capture', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'passed', capture: { pageHeight: 2400, capturedHeight: 2400 } },
+    { url: 'https://x/b', project: 'desktop', status: 'passed', capture: { pageHeight: 24000, capturedHeight: 16000 } },
+    { url: 'https://x/c', project: 'desktop', status: 'failed', message: '12 pixels differ (ratio 0.01)', reason: 'diff', capture: { pageHeight: 16001, capturedHeight: 16000 } },
+    { url: 'https://x/d', project: 'desktop', status: 'passed', capture: { pageHeight: 500, capturedHeight: 1080 } },
+  ], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const md = fs.readFileSync(path.join(dir, 'summary.md'), 'utf-8');
+  assert.ok(md.includes([
+    '### Capped captures (bottom not compared)', '',
+    '- https://x/b [desktop]: page 24,000 px on the test host; compared the first 16,000 px',
+    '- https://x/c [desktop]: page 16,001 px on the test host; compared the first 16,000 px',
+    '',
+  ].join('\n')), md);
+  const outcomes = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8')).outcomes;
+  assert.deepEqual(outcomes.map((o: any) => o.capture?.pageHeight), [2400, 24000, 16001, 500]);
+
+  const none = tmpDir();
+  writeSummary(none, config, summarize([r.outcomes[0], r.outcomes[3]], plan([])), plan([]), { source: 'captured', complete: true });
+  assert.doesNotMatch(fs.readFileSync(path.join(none, 'summary.md'), 'utf-8'), /Capped captures/);
 });

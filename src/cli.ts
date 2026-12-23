@@ -242,15 +242,17 @@ async function main() {
     printResults(results, config);
 
     // Report location
+    // A run that skipped the baseline phase has no Playwright report.
     const reportPath = path.join(outputDir, 'index.html');
-    console.log(`\n📊 Report: ${reportPath}`);
+    console.log('');
+    if (fs.existsSync(reportPath)) console.log(`📊 Report: ${reportPath}`);
     console.log(`📄 Summary: ${path.join(outputDir, 'summary.md')}`);
 
     if (args.verbose) {
       console.log(`📁 Snapshots: ${snapshotDir}`);
     }
 
-    process.exit(results.failed > 0 || results.notRun > 0 ? 1 : 0);
+    process.exit(results.invalid ? 2 : results.failed > 0 || results.notRun > 0 ? 1 : 0);
   } catch (error) {
     console.error('\n❌ Error:', error instanceof Error ? error.message : error);
     if (args.verbose && error instanceof Error) {
@@ -378,7 +380,8 @@ Directories:
 Exit codes:
   0  all tests passed
   1  visual differences, missing baselines, or URLs not tested after an early stop
-  2  configuration/runtime error, no baseline could be created at all, or Playwright ended without results
+  2  configuration/runtime error, run invalid (no baseline at all, or the reference failed for 30 % of the
+     URLs with failFast), or Playwright ended without results
 `);
 }
 

@@ -52,7 +52,7 @@ Nested keys are written as objects: `settle.scroll` is `"settle": { "scroll": fa
 | `threshold.maxDiffPixels` | `500` | Differing pixels tolerated per screenshot. Same budget on every URL regardless of page length. |
 | `threshold.maxDiffPixelRatio` | unset | Share of differing pixels tolerated (0–1). When both budgets are set, Playwright applies the stricter one; setting either one replaces the default budget. |
 | `threshold.threshold` | unset (Playwright's default, 0.2) | Per-pixel colour tolerance (0–1). |
-| `extraHTTPHeaders` | `X-Automated-By: iqual/playwright-vrt` | Request headers for the reference and test hosts. Own headers are merged with the default. See [Request headers](how-it-works.md#request-headers). |
+| `extraHTTPHeaders` | `X-Automated-By: iqual/playwright-vrt` | Request headers, merged with the default. See [Request headers](how-it-works.md#request-headers) for the hosts that get them, and [Reference behind Cloudflare or basic auth](how-it-works.md#reference-behind-cloudflare-or-basic-auth). |
 | `blockHosts` | `[]` | Additional hosts to block during screenshots (`"host"` or `"*.domain"`), added to the built-in list. See [Blocked hosts](how-it-works.md#blocked-hosts). |
 | `blockDefaultHosts` | `true` | `false` drops the built-in list of blocked hosts. |
 | `mask` | `[]` | Additional CSS selectors masked in the screenshot, added to the built-in list. See [Masking and hiding](how-it-works.md#masking-and-hiding). |
@@ -62,7 +62,8 @@ Nested keys are written as objects: `settle.scroll` is `"settle": { "scroll": fa
 | `locale` | `de-CH` | Browser locale for both sides. |
 | `timezoneId` | `Europe/Zurich` | Browser timezone for both sides. |
 | `workers` | `3` | Parallel Playwright workers, a positive integer. |
-| `failFast` | `true` | Stops the test phase once 30 % of the tests failed, from 10 tests on. `false` compares every URL, for example after an intended change to every page. See [Early stop](how-it-works.md#early-stop). |
+| `failFast` | `true` | Stops the test phase once 30 % of the tests failed, from 10 tests on; `false` compares every URL. See [Early stop](how-it-works.md#early-stop). The same share makes a [run invalid](how-it-works.md#invalid-run). |
+| `maxCaptureHeight` | `16000` | Height in px (an integer from 1000 to 60000) at which a capture ends. The rest of a taller page is not compared. See [Capture height](how-it-works.md#capture-height). |
 | `preflight` | `true` | One plain request per URL on both hosts before the screenshots. See [Pre-flight](how-it-works.md#pre-flight). |
 | `settle.scroll` | `true` | Scroll through the page once before the capture. See [Capture](how-it-works.md#capture). |
 | `settle.waitForImages` | `true` | Wait until the images that can appear in the screenshot have loaded or failed. See [Capture](how-it-works.md#capture). |
@@ -77,6 +78,7 @@ The config is checked before Chromium is installed and before any request is sen
 - `threshold.maxDiffPixelRatio` or `threshold.threshold` is outside 0–1, or `threshold.maxDiffPixels` is below 0.
 - `maxUrls` or `workers` is not a positive integer.
 - `failFast` is not `true` or `false`.
+- `maxCaptureHeight` is not an integer from 1000 to 60000.
 - `selection` is not one of `sectionRotation`, `ordered` or `reverse`.
 - `extraPaths` is not a list, or an entry is not a path on the reference host starting with `/`.
 

@@ -18,6 +18,9 @@ export interface HostProbe {
   ms: number;
 }
 
+/** Prefix of a baseline failure caused by the reference host; also in tests/capture.js. */
+export const REFERENCE_UNAVAILABLE = 'reference unavailable: ';
+
 export interface PlanEntry {
   /** URL as collected from the reference sitemap/crawler (test title). */
   url: string;
@@ -31,7 +34,7 @@ export interface PlanEntry {
   extraPath?: boolean;
   /**
    * Reason the reference cannot be captured (bot challenge, missing extra
-   * path); the baseline is failed with it.
+   * path); the URL is not captured and gets no baseline.
    */
   referenceBlocked?: string;
   /** Error of the failed baseline capture, per Playwright project (viewport). */
@@ -160,7 +163,7 @@ export function buildPlan(
         if (finalRef.hostname !== referenceHost) {
           notes.push(`reference redirects off-host to ${finalRef.origin}`);
         } else if (reference.challenge) {
-          entry.referenceBlocked = `reference blocked by a Cloudflare challenge (HTTP ${reference.status})`;
+          entry.referenceBlocked = `${REFERENCE_UNAVAILABLE}Cloudflare challenge (HTTP ${reference.status})`;
           notes.push(entry.referenceBlocked);
         } else {
           if (entry.extraPath && MISSING_STATUSES.has(reference.status)) {

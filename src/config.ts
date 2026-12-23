@@ -50,6 +50,8 @@ export interface VRTConfig {
   workers?: number;
   /** Stop the test phase once 30 % of the tests failed (from 10 tests on). */
   failFast?: boolean;
+  /** Full-page captures end at this height (px); the rest of a taller page is not compared. */
+  maxCaptureHeight?: number;
   /** One request per URL on both hosts before the screenshots (warm-up, redirects, status log). */
   preflight?: boolean;
   settle?: {
@@ -84,6 +86,7 @@ const CONFIG_KEYS: Record<keyof VRTConfig, true> = {
   timezoneId: true,
   workers: true,
   failFast: true,
+  maxCaptureHeight: true,
   preflight: true,
   settle: true,
 };
@@ -191,6 +194,14 @@ export const DEFAULT_HIDE: string[] = [
   '.userlike-umm',
 ];
 
+/**
+ * Range of maxCaptureHeight. Chromium leaves most of a capture white beyond
+ * about 1.25e8 pixels without an error; tests/capture.js lowers the cap of a
+ * wide viewport so that a capture stays at 1.2e8 pixels or below.
+ */
+const MIN_CAPTURE_HEIGHT = 1000;
+const MAX_CAPTURE_HEIGHT = 60000;
+
 export const DEFAULT_CONFIG: Partial<VRTConfig> = {
   sitemapPath: '/sitemap.xml',
   maxUrls: 25,
@@ -220,6 +231,7 @@ export const DEFAULT_CONFIG: Partial<VRTConfig> = {
   timezoneId: 'Europe/Zurich',
   workers: 3,
   failFast: true,
+  maxCaptureHeight: 16000,
   preflight: true,
   settle: {
     scroll: true,
@@ -393,5 +405,10 @@ export function validateConfig(config: VRTConfig): void {
 
   if (config.failFast !== undefined && typeof config.failFast !== 'boolean') {
     throw new Error('failFast must be true or false');
+  }
+
+  const cap = config.maxCaptureHeight;
+  if (cap !== undefined && (!Number.isInteger(cap) || cap < MIN_CAPTURE_HEIGHT || cap > MAX_CAPTURE_HEIGHT)) {
+    throw new Error(`maxCaptureHeight must be an integer between ${MIN_CAPTURE_HEIGHT} and ${MAX_CAPTURE_HEIGHT}`);
   }
 }

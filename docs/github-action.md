@@ -86,7 +86,7 @@ The action appends `summary.md` (with the folded [URL selection](reports.md#url-
 
 With `upload-report: true` it uploads two artifacts, also when the run fails:
 
-- `<report-name>`: all of `playwright-report/`, with the HTML report.
+- `<report-name>`: all of `playwright-report/`, with the HTML report. Its traces contain the request headers; see the [warning](how-it-works.md#reference-behind-cloudflare-or-basic-auth).
 - `<report-name>-summary`: `summary.md`, `summary.json`, `results.json` and `plan.json`, kept for `summary-retention-days`, so post-mortems survive the retention period of the full report. Missing files are ignored.
 
 To read the full report, download the `<report-name>` artifact, unzip it and run `npx playwright show-report <folder>`. See [Reports](reports.md) for the contents of these files.
