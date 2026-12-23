@@ -55,15 +55,19 @@ Sections 3 to 6 appear only when they have entries.
 
 This is the sentence for the [example](url-selection.md#example); the homepage and language roots count as the section `/`.
 
+With [`paths`](url-selection.md#closed-set-of-paths) the sentence counts the paths, and the table has one row, `(paths)`. For example, for a list of four entries with one duplicate:
+
+> 3 paths from "paths" in the config tested (1 duplicate removed).
+
 `summary.json` has the same data under `selection`, and `playwright-snapshots/selection.json` keeps it for cached runs:
 
 | Field | Meaning |
 |---|---|
-| `strategy` | The `selection` used. |
-| `source` | `sitemap`, or `crawl` when the crawler fallback was used. |
-| `total` | URLs in the source, before `include`/`exclude` and before duplicates are removed. |
-| `filtered` | Distinct URLs the selection picked from: the filtered source URLs plus the extra paths not among them. |
-| `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`. |
+| `strategy` | The `selection` used; `none` with `paths`. |
+| `source` | `sitemap`, `crawl` when the crawler fallback was used, or `paths`. |
+| `total` | URLs in the source, before `include`/`exclude` and before duplicates are removed. With `paths`, the entries in the list. |
+| `filtered` | Distinct URLs the selection picked from: the filtered source URLs plus the extra paths not among them. With `paths`, the entries after duplicates are removed. |
+| `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`, the listed paths the group `(paths)`. |
 
 ## Pre-flight notes and plan.json
 
@@ -71,11 +75,12 @@ This is the sentence for the [example](url-selection.md#example); the homepage a
 
 | Field | Meaning |
 |---|---|
-| `url` | The URL as collected from the reference host. |
+| `url` | The URL on the reference host, as in `urls.json`. |
 | `path` | Path and query string opened on both hosts. After an on-host redirect of the reference host, the final path. |
 | `reference`, `test` | The pre-flight request on each host: `status` (0 on a network error or timeout), `finalUrl`, `error`, `challenge` (`cloudflare`) and `ms`. |
 | `notes` | The pre-flight notes. |
 | `extraPath` | `true` for a URL from `extraPaths`. |
+| `listedPath` | `true` for a URL from `paths`. |
 | `referenceBlocked` | Why the reference is not captured; the baseline fails with this reason. |
 | `baselineFailed` | The error of the failed baseline capture, per viewport. |
 
@@ -88,17 +93,18 @@ The pre-flight notes are:
 - `test blocked by a Cloudflare challenge (HTTP <status>)`
 - `reference blocked by a Cloudflare challenge (HTTP <status>)`
 - `extra path not found on the reference host (HTTP <status>)`, for an extra path answered with 404 or 410
+- `listed path not found on the reference host (HTTP <status>)`, for an entry of `paths` answered with 404 or 410
 
-A URL with notes is still tested. The last two notes also set `referenceBlocked`: the URL gets no baseline and fails with that reason.
+A URL with notes is still tested. The last three notes also set `referenceBlocked`: the URL gets no baseline and fails with that reason.
 
 ## Reading a failed run
 
-Go through the sections of `summary.md`:
+Go through the sections of `summary.md`. `exclude` has no effect on extra paths or with `paths`; to drop such a URL, remove it from `extraPaths` or `paths`.
 
 - **Visual differences.** The test host differs from the baseline by more than the [threshold](configuration.md#keys) allows. Open the HTML report to see the diff. If the change is intended, create a new baseline ([Forcing a new baseline](baseline-and-cache.md#forcing-a-new-baseline)). If the difference comes from content that changes on every load, mask or hide it ([Masking and hiding](how-it-works.md#masking-and-hiding)), or `exclude` the URL. A size mismatch means the page height differs. An entry without a pixel count is a page that could not be captured on the test host; the message is the first line of the error. `A snapshot doesn't exist at ...` means that the baseline file for this viewport and operating system is missing, for example because the baseline was created on another operating system or with `--project` for another viewport; see [Where the baseline comes from](baseline-and-cache.md#where-the-baseline-comes-from). Create a new baseline as for the next entry.
-- **No baseline from the reference host.** The capture on the reference host failed; the entry gives the error, and the [pre-flight note](#pre-flight-notes-and-planjson) of the URL often names the cause. Fix the cause first: for a Cloudflare challenge, let the runner's requests pass the firewall of the reference host (for example a rule that matches a header set with `extraHTTPHeaders`); for `extra path not found`, correct or remove the entry in `extraPaths`; for a timeout, check the page on the reference host or `exclude` it. Then create a new baseline: [`--update-baseline`](baseline-and-cache.md#forcing-a-new-baseline) on the command line, or [a new cache key](github-action.md#regenerating-the-baseline) in the GitHub Action.
+- **No baseline from the reference host.** The capture on the reference host failed; the entry gives the error, and the [pre-flight note](#pre-flight-notes-and-planjson) of the URL often names the cause. Fix the cause first: for a Cloudflare challenge, let the runner's requests pass the firewall of the reference host (for example a rule that matches a header set with `extraHTTPHeaders`); for `extra path not found`, correct or remove the entry in `extraPaths`, for `listed path not found` the entry in `paths`; for a timeout, check the page on the reference host or `exclude` it. Then create a new baseline: [`--update-baseline`](baseline-and-cache.md#forcing-a-new-baseline) on the command line, or [a new cache key](github-action.md#regenerating-the-baseline) in the GitHub Action.
 - **Flaky (passed on retry).** These tests passed and do not fail the run. A page that is often flaky is a candidate for `mask`, `hide` or `exclude`.
-- **Pre-flight notes.** Differences between the hosts that pre-flight found before the screenshots. Use `exclude` for URLs where they are expected; extra paths ignore `exclude`.
+- **Pre-flight notes.** Differences between the hosts that pre-flight found before the screenshots. Use `exclude` for URLs where they are expected.
 - **URL selection.** Check that the tested pages are the ones you expect; see [URL selection](url-selection.md).
 
 A run that ends with exit code 2 stopped before or during the tests and may have written no summary; the console output names the error. See [Exit codes](cli.md#exit-codes).

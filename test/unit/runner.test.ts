@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { parsePlaywrightResults, readPhaseResults } from '../../src/runner.js';
+import { noBaselineMessage, parsePlaywrightResults, readPhaseResults } from '../../src/runner.js';
 
 function writeResults(outputDir: string, report: any): void {
   fs.writeFileSync(path.join(outputDir, 'results.json'), JSON.stringify(report), 'utf-8');
@@ -199,4 +199,20 @@ test('readPhaseResults names the error Playwright reported outside a test', () =
     () => readPhaseResults(outputDir, 'test', 1),
     { message: 'Playwright ended with exit code 1 in the test phase although no test failed: worker teardown timed out.' },
   );
+});
+
+test('noBaselineMessage names the list when no path in "paths" exists on the reference host', () => {
+  const ref = 'http://127.0.0.1:8080';
+  const generic = `Baseline could not be created for any URL on ${ref}. Reference host unreachable or every page unstable.`;
+  const missing = (url: string) => ({ url, path: '/', listedPath: true, referenceBlocked: 'listed path not found on the reference host (HTTP 404)' });
+  assert.equal(
+    noBaselineMessage(ref, [missing(`${ref}/de/missing`)]),
+    `Baseline could not be created for any URL on ${ref}. No path in "paths" was found on the reference host (HTTP 404 or 410); check the list in the config.`,
+  );
+  // Without "paths", or when another reason is involved, the message is the one from before.
+  assert.equal(noBaselineMessage(ref, [{ url: `${ref}/`, path: '/' }]), generic);
+  assert.equal(noBaselineMessage(ref, [{ url: `${ref}/x`, path: '/x', extraPath: true, referenceBlocked: 'extra path not found on the reference host (HTTP 404)' }]), generic);
+  assert.equal(noBaselineMessage(ref, [missing(`${ref}/a`), { url: `${ref}/b`, path: '/b', listedPath: true }]), generic);
+  assert.equal(noBaselineMessage(ref, [{ url: `${ref}/c`, path: '/c', listedPath: true, referenceBlocked: 'reference blocked by a Cloudflare challenge (HTTP 403)' }]), generic);
+  assert.equal(noBaselineMessage(ref, []), generic);
 });

@@ -7,8 +7,8 @@ import * as os from 'os';
 import { fileURLToPath } from 'url';
 import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
-import { buildPlan, pathOf, probeHost, type HostProbe, type Plan } from './preflight.js';
-import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat, type SelectionStrategy } from './select.js';
+import { buildPlan, pathOf, probeHost, type HostProbe, type Plan, type PlanEntry } from './preflight.js';
+import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type ReportedStrategy, type SectionStat } from './select.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -160,7 +160,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
 
       const attempted = baselineOutcomes.filter(o => o.status !== 'skipped').length;
       if (attempted > 0 && failedBaselines === attempted) {
-        throw new Error(`Baseline could not be created for any URL on ${config.referenceUrl}. Reference host unreachable or every page unstable.`);
+        throw new Error(noBaselineMessage(config.referenceUrl, plan.entries));
       }
     } else {
       console.log('✓ Baseline created');
@@ -187,6 +187,15 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
   writeSummary(outputDir, config, results, plan, readSelection(path.join(snapshotDir, 'selection.json')));
 
   return results;
+}
+
+/** Error of a run in which no baseline could be captured at all. */
+export function noBaselineMessage(referenceUrl: string, entries: PlanEntry[]): string {
+  // With "paths" a list in which no path exists on the reference host is the likely cause, not the host.
+  if (entries.length > 0 && entries.every(e => e.listedPath && e.referenceBlocked?.startsWith('listed path not found'))) {
+    return `Baseline could not be created for any URL on ${referenceUrl}. No path in "paths" was found on the reference host (HTTP 404 or 410); check the list in the config.`;
+  }
+  return `Baseline could not be created for any URL on ${referenceUrl}. Reference host unreachable or every page unstable.`;
 }
 
 /**
@@ -233,9 +242,9 @@ async function preflight(
   if (noted.length > 0) {
     // "exclude" does not apply to extra paths, so it is only suggested for the other URLs.
     const extra = noted.some(e => e.extraPath);
-    const hint = noted.some(e => !e.extraPath)
+    const hint = noted.some(e => !e.extraPath && !e.listedPath)
       ? `still tested; use "exclude" in the config if these are expected${extra ? '; extra paths ignore it' : ''}`
-      : 'still tested';
+      : noted.some(e => e.listedPath) ? 'still tested; remove them from "paths" in the config if these are expected' : 'still tested';
     console.log(`\n⚠️  Pre-flight notes for ${noted.length} URL(s) (${hint}):`);
     for (const e of noted) {
       console.log(`   - ${e.url}${e.extraPath ? ' (extra path)' : ''}: ${e.notes!.join('; ')}`);
@@ -439,18 +448,29 @@ function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
  * copied to summary.json as `selection`.
  */
 export interface SelectionInfo {
-  strategy: SelectionStrategy;
-  /** Where the URLs came from: the sitemap, or the crawler when the sitemap failed. */
-  source: 'sitemap' | 'crawl';
-  /** URLs in the source, before include/exclude and before duplicates are removed. */
+  /** `none` when the URLs are the `paths` list of the config. */
+  strategy: ReportedStrategy;
+  /**
+   * Where the URLs came from: the sitemap, the crawler when the sitemap
+   * failed, or `paths` when the URLs are the list in the config.
+   */
+  source: 'sitemap' | 'crawl' | 'paths';
+  /**
+   * URLs in the source, before include/exclude and before duplicates are
+   * removed; with `paths`, the entries in the list.
+   */
   total: number;
   /**
    * Distinct URLs the selection picked from: the source URLs after
    * include/exclude plus the extra paths not already among them. Equals the
-   * sum of the section totals.
+   * sum of the section totals. With `paths`, the entries after duplicates
+   * are removed.
    */
   filtered: number;
-  /** URLs and picks per section; the extra paths form the section "(extra paths)". */
+  /**
+   * URLs and picks per section; the extra paths form the section
+   * "(extra paths)", the listed paths the section "(paths)".
+   */
   sections: SectionStat[];
 }
 
@@ -469,6 +489,10 @@ const SOURCE_WORDS: Record<string, { url: string; total: string }> = {
 
 /** One sentence on what was tested out of what, for the summary of the section table. */
 export function selectionSentence(selection: SelectionInfo): string {
+  if (selection.source === 'paths') {
+    const duplicates = selection.total - selection.filtered;
+    return `${plural(selection.filtered, 'path')} from "paths" in the config tested${duplicates ? ` (${plural(duplicates, 'duplicate')} removed)` : ''}.`;
+  }
   const words = SOURCE_WORDS[selection.source] || { url: 'URL', total: 'in the source' };
   const picked = selection.sections.reduce((n, s) => n + s.picked, 0);
   const extra = countExtraPaths(selection.sections);

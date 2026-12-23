@@ -36,7 +36,7 @@ The cache is regenerated when:
 - the test file (`vrt.spec.js`) changes in the package;
 - the CLI version changes (another version may select other URLs).
 
-The hash covers the config merged with the defaults and the command-line overrides, not the file itself: another layout or key order in the file does not regenerate the cache. The hash includes `testUrl`, `referenceUrl` and `--max-urls`. A run with another `--test` URL, for example one preview environment per pull request, regenerates the URLs and the baseline. `--output`, `--project`, `--verbose` and `--headed` are not part of it.
+The hash covers the config merged with the defaults and the command-line overrides, not the file itself: another layout or key order in the file does not regenerate the cache. The hash includes `testUrl`, `referenceUrl` and `--max-urls`. With [`paths`](url-selection.md#closed-set-of-paths), `--max-urls` is not part of it, but the ignored keys in the config file are: changing one of them regenerates the cache. A run with another `--test` URL, for example one preview environment per pull request, regenerates the URLs and the baseline. `--output`, `--project`, `--verbose` and `--headed` are not part of it.
 
 ## Forcing a new baseline
 

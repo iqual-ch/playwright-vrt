@@ -18,7 +18,7 @@ Either `--config` or `--test` is required. `--test`, `--reference` and `--max-ur
 | `--config <path>` | Config file; see [Configuration](configuration.md). Required without `--test`. |
 | `--reference <url>` | Reference host. Overrides `referenceUrl`. Without a reference host the test host is its own reference; see [Baseline and cache](baseline-and-cache.md#where-the-baseline-comes-from). |
 | `--output <dir>` | Directory for the HTML report, `results.json`, `summary.md` and `summary.json`. Default `playwright-report`. `playwright-snapshots/` and `playwright-tmp/` stay in the working directory. |
-| `--max-urls <number>` | Overrides `maxUrls`. `0` or a value that is not a number is ignored; a negative number is a config error. |
+| `--max-urls <number>` | Overrides `maxUrls`. Ignored when the config sets [`paths`](url-selection.md#closed-set-of-paths). Otherwise `0` or a value that is not a number is ignored; a negative number is a config error. |
 | `--project <name>` | Runs one viewport only: the `name` of one entry in `viewports`. A name that is not in `viewports` runs no test, and the run stops with exit code 2. |
 | `--verbose` | Detailed logging. |
 | `--headed` | Shows the browser window. |
@@ -70,7 +70,7 @@ npx @iqual/playwright-vrt run --test https://staging.example.com
   - Chromium could not be installed;
   - `No baseline snapshots found and no reference URL provided`: no reference host, no valid cache and no `--update-baseline`;
   - `No URLs found to test`;
-  - `Baseline could not be created for any URL on <host>`: every baseline capture on the reference host failed;
+  - `Baseline could not be created for any URL on <host>`: every baseline capture on the reference host failed. With `paths` the message says so when none of the listed paths was found there;
   - `Playwright ended with exit code <n> without results in the <phase> phase`: Playwright ran no test, or its process ended before it wrote its report, for example because it was killed;
   - `Playwright ended with exit code <n> in the test phase although no test failed`: an error outside a test, such as a failed teardown; the message names it;
   - any other error.

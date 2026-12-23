@@ -30,7 +30,7 @@ Without a config file every key has its default. Some keys can be overridden on 
 
 The example sets only keys that differ from the defaults. [`playwright-vrt.config.example.json`](../playwright-vrt.config.example.json) is a longer starting point; some of its values differ from the defaults in the table below.
 
-`extraPaths` is not in this example: a path that does not exist on your site fails the run. See [Extra paths](url-selection.md#extra-paths).
+`extraPaths` is not in this example: a path that does not exist on your site fails the run. See [Extra paths](url-selection.md#extra-paths). `paths` is not in it either: it replaces the sitemap and the selection. See [Closed set of paths](url-selection.md#closed-set-of-paths).
 
 ## Keys
 
@@ -40,14 +40,15 @@ Nested keys are written as objects: `settle.scroll` is `"settle": { "scroll": fa
 |---|---|---|
 | `referenceUrl` | unset | Host the baselines are taken from. If unset, the test host is its own reference; see [Baseline and cache](baseline-and-cache.md#where-the-baseline-comes-from). |
 | `testUrl` | unset | Host compared against the baselines. Required, in the file or with `--test`. |
-| `sitemapPath` | `/sitemap.xml` | Path of the sitemap on the reference host, or an absolute URL. See [URL selection](url-selection.md#collect-filter-select). |
-| `maxUrls` | `25` | Upper limit of URLs tested (a positive integer), `extraPaths` included; only `extraPaths` can exceed it. `--max-urls` overrides it. See [URL selection](url-selection.md). |
-| `selection` | `sectionRotation` | How the URLs are picked when there are more than `maxUrls`: `sectionRotation`, `ordered` (the first `maxUrls`) or `reverse` (the last `maxUrls`). See [Strategies](url-selection.md#strategies). |
-| `extraPaths` | unset | Paths always tested, before the selected URLs, for example `["/de/cart"]`. They count against `maxUrls`; see [Extra paths](url-selection.md#extra-paths). |
-| `exclude` | `[]` | Glob patterns (micromatch) matched against the path and query string. `"/de/**"` matches `/de` and everything below it; `"/de"` matches only the page `/de`. A matching URL is not tested. Use it for URLs that behave differently on the two hosts (redirects to other domains, SSO, search). |
-| `include` | `["*"]` | Glob patterns like in `exclude`; only matching URLs are tested. `*` matches every path. An empty list tests every URL. |
+| `sitemapPath` | `/sitemap.xml` | Path of the sitemap on the reference host, or an absolute URL. Ignored with `paths`. See [URL selection](url-selection.md#collect-filter-select). |
+| `maxUrls` | `25` | Upper limit of URLs tested (a positive integer), `extraPaths` included; only `extraPaths` can exceed it. `--max-urls` overrides it. Ignored with `paths`. See [URL selection](url-selection.md). |
+| `selection` | `sectionRotation` | How the URLs are picked when there are more than `maxUrls`: `sectionRotation`, `ordered` (the first `maxUrls`) or `reverse` (the last `maxUrls`). Ignored with `paths`. See [Strategies](url-selection.md#strategies). |
+| `extraPaths` | unset | Paths always tested, before the selected URLs, for example `["/de/cart"]`. They count against `maxUrls`; see [Extra paths](url-selection.md#extra-paths). Cannot be combined with `paths`. |
+| `paths` | unset | Closed list of paths on the reference host, for example `["/", "/de/contact"]`. Exactly these are tested, and the sitemap is not read. See [Closed set of paths](url-selection.md#closed-set-of-paths). |
+| `exclude` | `[]` | Glob patterns (micromatch) matched against the path and query string. `"/de/**"` matches `/de` and everything below it; `"/de"` matches only the page `/de`. A matching URL is not tested. Use it for URLs that behave differently on the two hosts (redirects to other domains, SSO, search). Ignored with `paths`. |
+| `include` | `["*"]` | Glob patterns like in `exclude`; only matching URLs are tested. `*` matches every path. An empty list tests every URL. Ignored with `paths`. |
 | `crawlOptions.maxDepth` | `1` | Has no effect: the crawler reads the homepage and the links on it only. |
-| `crawlOptions.removeTrailingSlash` | `true` | The crawler removes the trailing slash from the links it finds. See [URL selection](url-selection.md#collect-filter-select). |
+| `crawlOptions.removeTrailingSlash` | `true` | The crawler removes the trailing slash from the links it finds. Ignored with `paths`. See [URL selection](url-selection.md#collect-filter-select). |
 | `viewports` | `desktop`, 1920×1080 | One Playwright project per viewport. A list in the config replaces the default. Each entry needs `name`, `width` and `height`. |
 | `threshold.maxDiffPixels` | `500` | Differing pixels tolerated per screenshot. Same budget on every URL regardless of page length. |
 | `threshold.maxDiffPixelRatio` | unset | Share of differing pixels tolerated (0–1). When both budgets are set, Playwright applies the stricter one; setting either one replaces the default budget. |
@@ -76,6 +77,7 @@ The config is checked before Chromium is installed and before any request is sen
 - `threshold.maxDiffPixelRatio` or `threshold.threshold` is outside 0–1, or `threshold.maxDiffPixels` is below 0.
 - `maxUrls` or `workers` is not a positive integer.
 - `selection` is not one of `sectionRotation`, `ordered` or `reverse`.
-- `extraPaths` is not a list, or an entry is not a path on the reference host starting with `/`.
+- `extraPaths` or `paths` is not a list, or an entry is not a path on the reference host starting with `/`.
+- `paths` is an empty list, or `paths` and `extraPaths` are both set.
 
-An unknown top-level key prints `Unknown config key(s) ignored: ...` and is ignored. Unknown keys inside `threshold`, `settle` and `crawlOptions` are not reported.
+An unknown top-level key prints `Unknown config key(s) ignored: ...` and is ignored. Unknown keys inside `threshold`, `settle` and `crawlOptions` are not reported. Keys that have no effect because `paths` is set print a warning too; see [Closed set of paths](url-selection.md#closed-set-of-paths).

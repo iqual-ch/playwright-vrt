@@ -157,3 +157,48 @@ test('a cached run decides from the stored reference probe: a missing extra path
   assert.equal(entry.referenceBlocked, 'extra path not found on the reference host (HTTP 404)');
   assert.deepEqual(entry.baselineFailed, { desktop: 'extra path not found on the reference host (HTTP 404)' });
 });
+
+const pathsConfig = mergeConfig({
+  referenceUrl: 'https://ref.example',
+  testUrl: 'https://test.example',
+  paths: ['/de/cart'],
+}) as any;
+
+test('a listed path answered with 404 by the reference is blocked with the listed-path reason', () => {
+  const entry = planFor(extraUrl, 404, pathsConfig).entries[0];
+  assert.equal(entry.listedPath, true);
+  assert.equal(entry.extraPath, undefined);
+  assert.equal(entry.referenceBlocked, 'listed path not found on the reference host (HTTP 404)');
+  assert.deepEqual(entry.notes, ['listed path not found on the reference host (HTTP 404)', 'test HTTP 404']);
+});
+
+test('a listed path answered with 410 by the reference is blocked', () => {
+  const entry = planFor(extraUrl, 410, pathsConfig).entries[0];
+  assert.equal(entry.referenceBlocked, 'listed path not found on the reference host (HTTP 410)');
+});
+
+test('a listed path answered with 403 or 503 by the reference only adds a note', () => {
+  for (const status of [403, 503]) {
+    const entry = planFor(extraUrl, status, pathsConfig).entries[0];
+    assert.equal(entry.listedPath, true);
+    assert.equal(entry.referenceBlocked, undefined);
+    assert.deepEqual(entry.notes, [`reference HTTP ${status}`, `test HTTP ${status}`]);
+  }
+});
+
+test('a cached run decides from the stored reference probe: a missing listed path stays blocked', () => {
+  const first = planFor(extraUrl, 404, pathsConfig);
+  first.entries[0].baselineFailed = { desktop: first.entries[0].referenceBlocked! };
+  const test_ = new Map([[pathOf(extraUrl), probe({ status: 404, finalUrl: 'https://test.example/de/cart' })]]);
+  const entry = buildPlan([extraUrl], pathsConfig, undefined, test_, first).entries[0];
+  assert.equal(entry.referenceBlocked, 'listed path not found on the reference host (HTTP 404)');
+  assert.deepEqual(entry.baselineFailed, { desktop: 'listed path not found on the reference host (HTTP 404)' });
+});
+
+test('without paths in the config no plan entry has the key listedPath', () => {
+  for (const cfg of [config, extraConfig]) {
+    const entry = planFor(extraUrl, 404, cfg).entries[0];
+    assert.equal('listedPath' in entry, false);
+    assert.equal(JSON.stringify(entry).includes('listedPath'), false);
+  }
+});
