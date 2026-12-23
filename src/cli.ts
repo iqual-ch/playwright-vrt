@@ -377,7 +377,7 @@ Directories:
 Exit codes:
   0  all tests passed
   1  visual differences or missing baselines
-  2  configuration/runtime error, or no baseline could be created at all
+  2  configuration/runtime error, no baseline could be created at all, or Playwright ended without results
 `);
 }
 

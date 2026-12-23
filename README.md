@@ -341,7 +341,7 @@ All URLs and baseline snapshots are cached in `playwright-snapshots/` to minimiz
 
 - `0` - All tests passed
 - `1` - Visual differences detected, or URLs without a baseline from the reference host
-- `2` - Configuration or runtime error, or no baseline could be created at all
+- `2` - Configuration or runtime error, no baseline could be created at all, or Playwright ended without results (for example when its process was killed)
 
 ## Development
 
