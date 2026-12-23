@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Assets</title>
+<link rel="stylesheet" href="/assets/site.css">
+<script src="/assets/site.js"></script>
+<script src="/assets/gone.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  h1 { margin: 40px; font: 32px/1 sans-serif; color: #000; }
+</style>
+</head>
+<body>
+<h1>Assets</h1>
+<script>
+  // The same error on both hosts, with the host's own origin in its message.
+  setTimeout(() => { throw new Error('origin ' + location.origin + '/x.js'); });
+  // On the test host only: an image missing on a third-party host, which is not recorded.
+  if ('{{variant}}' === 'changed') new Image().src = '{{third}}/third.png';
+</script>
+<script>
+  // The stylesheet and the first script exist on the reference only, gone.js on neither; nothing of it is visible.
+  if ('{{variant}}' === 'changed') throw new TypeError('test only 42 | `boom`');
+</script>
+</body>
+</html>

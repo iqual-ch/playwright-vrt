@@ -12,6 +12,7 @@ This page lists, newest first, the changes of each release that alter behaviour 
 - **Reference unavailable.** A reference page that answers with 5xx, 401 or 429, or with a Cloudflare challenge that only the browser sees, no longer becomes the baseline. The URL fails as "Reference unavailable", also when the test host answers with the same error page. A run that compared two error pages and passed now fails. `exclude` such URLs, or set the `Authorization` header for basic auth. See [Baseline capture](how-it-works.md#baseline-capture).
 - **Invalid run.** When the reference fails for 30 % of the tests (from 10 tests on, unless `failFast` is `false`) or for every test, nothing is compared and the run ends with exit code 2. See [Invalid run](how-it-works.md#invalid-run).
 - **Summary.** Screenshot timeouts and unstable pages are listed under "Capture failed on the test host" instead of "Visual differences".
+- **Test-only report.** The summary has the new section "Only on the test host (report only)" with broken resources and JS errors that the reference host did not have. It adds no request and never changes the result. See [Test-only report](test-only-report.md).
 
 ## 0.8.1
 

@@ -718,6 +718,89 @@ test('W: a page taller than maxCaptureHeight is compared down to the cap only', 
   ws.passed();
 });
 
+test('X: broken resources and JS errors of the test host only are reported without changing the result, also from a cached baseline', { timeout: TEST_TIMEOUT }, async (t) => {
+  // /de/gone answers 404 on both hosts; the reference redirects /de/moved to another host name, [::1].
+  const pages = { '/de/assets': 'assets.html', '/de/many': 'many.html', '/de/moved': 'gone.html' };
+  const sitemap = [...Object.keys(pages), '/de/gone'];
+  const thirdParty = await startSite({ pages: {}, sitemap: [] });
+  const third = `http://[::1]:${thirdParty.port}`;
+  // The stylesheet and the first script exist on the reference only.
+  const referencePages = { ...pages, '/assets/site.css': 'empty.js', '/assets/site.js': 'empty.js', '/de/moved-here': 'gone.html' };
+  const redirects = {};
+  const reference = await startSite({ pages: referencePages, sitemap, redirects, vars: { variant: 'same', third } });
+  redirects['/de/moved'] = `http://[::1]:${reference.port}/de/moved-here`;
+  const site = await startSite({ pages, sitemap, vars: { variant: 'changed', third } });
+  t.after(() => Promise.all([reference.close(), site.close(), thirdParty.close()]));
+  // The test host under another name than the reference, so the two origins in a JS error differ.
+  const cwd = makeWorkspace(reference.origin, `http://127.0.0.1:${site.port}`);
+  const ws = keepOnFailure(t, cwd);
+  const url = (p) => `${reference.origin}${p}`;
+
+  const expectAssets = {
+    resources: { 'script 404': 1, 'stylesheet 404': 1 },
+    examples: ['script 404 /assets/site.js', 'stylesheet 404 /assets/site.css'],
+    jsErrors: ['TypeError: test only # | `boom`'],
+  };
+  const sentence = '102 distinct broken resources (100 fetch 404, 1 script 404, 1 stylesheet 404) and 21 distinct JS errors on 2 of 4 URLs did not occur on the reference host.';
+  const check = (label, run) => {
+    assert.equal(run.code, 0, describeRun(label, run, cwd));
+    const summary = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+    assert.equal(summary.passed, 4, describeRun(label, run, cwd));
+    assert.ok(summary.outcomes.every((o) => o.status === 'passed'), JSON.stringify(summary.outcomes));
+    const only = Object.fromEntries(summary.outcomes.map((o) => [new URL(o.url).pathname, o.testOnly]));
+    // The error with the origin occurs on both hosts, the third-party image is not recorded.
+    assert.deepEqual(only['/de/assets'], expectAssets, `${label}: ${JSON.stringify(only['/de/assets'])}`);
+    // The script missing on both hosts is matched also where the reference page ended on another host.
+    assert.deepEqual([only['/de/gone'], only['/de/moved']], [undefined, undefined], `${label}: ${JSON.stringify(only)}`);
+    // A page with more than a capture keeps: 100 resources, 20 errors of at most 200 characters, marked as cut.
+    const many = only['/de/many'];
+    assert.deepEqual(many.resources, { 'fetch 404': 100 }, `${label}: ${JSON.stringify(many)}`);
+    assert.equal(many.examples.length, 5);
+    assert.equal(many.truncated, true);
+    assert.equal(many.jsErrors.length, 20);
+    assert.ok(many.jsErrors.every((m) => m.length === 200 && m.startsWith('many ')), JSON.stringify(many.jsErrors));
+    assert.deepEqual(summary.testOnly, { urls: 2, checkedUrls: 4, resources: { 'fetch 404': 100, 'script 404': 1, 'stylesheet 404': 1 }, jsErrors: 21, referenceCut: 0, noReference: 0 });
+    const md = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+    assert.ok(md.includes(sentence), md);
+    assert.ok(md.includes(`| ${url('/de/assets')} [desktop] | 1 script 404, 1 stylesheet 404: \`/assets/site.js\`, \`/assets/site.css\` | \`\` TypeError: test only # \\| \`boom\` \`\` |`), md);
+    assert.ok(md.includes(`| ${url('/de/many')} [desktop] (list cut) | 100 fetch 404: `), md);
+    assert.ok(!md.includes('### Visual differences'), md);
+    assert.ok(run.stdout.includes(`ℹ️  Only on the test host (report only): ${sentence}`), describeRun(label, run, cwd));
+    return summary;
+  };
+
+  const first = await runCli(cwd);
+  check('first run', first);
+  assert.ok(thirdParty.requests.some((r) => r.path === '/third.png'), 'the test host loaded the third-party image');
+  const plan = readJson(path.join(cwd, 'playwright-snapshots', 'plan.json'));
+  const referenceCapture = (p) => plan.entries.find((e) => e.url === url(p)).referenceCapture;
+  const goneScript = { desktop: { broken: ['script 404 /assets/gone.js'], brokenTotal: 1, jsErrors: [], jsErrorsTotal: 0 } };
+  assert.deepEqual(referenceCapture('/de/assets'), { desktop: { ...goneScript.desktop, jsErrors: ['origin <host>/x.js'], jsErrorsTotal: 1 } });
+  assert.deepEqual(referenceCapture('/de/moved'), goneScript);
+  // The 404 of the page itself is not a broken resource.
+  assert.deepEqual(referenceCapture('/de/gone'), { desktop: { broken: [], brokenTotal: 0, jsErrors: [], jsErrorsTotal: 0 } });
+
+  // The cached run reports the same from the record in plan.json, without a request to the reference.
+  const before = reference.requests.length;
+  const second = await runCli(cwd);
+  assert.match(second.stdout, /Using existing baseline snapshots/, describeRun('second run', second, cwd));
+  assert.deepEqual(reference.requests.slice(before).map((r) => r.path), [], 'the cached run does not contact the reference');
+  check('second run', second);
+
+  // A baseline kept from a version without the record: nothing is reported as test only, the tests are counted as not checked.
+  for (const entry of plan.entries) delete entry.referenceCapture;
+  fs.writeFileSync(path.join(cwd, 'playwright-snapshots', 'plan.json'), JSON.stringify(plan, null, 2));
+  const thirdRun = await runCli(cwd);
+  assert.equal(thirdRun.code, 0, describeRun('third run', thirdRun, cwd));
+  const summary3 = readJson(path.join(cwd, 'playwright-report', 'summary.json'));
+  assert.deepEqual(summary3.outcomes.map((o) => o.testOnly), [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(summary3.testOnly, { urls: 0, checkedUrls: 0, resources: {}, jsErrors: 0, referenceCut: 0, noReference: 4 });
+  const md3 = fs.readFileSync(path.join(cwd, 'playwright-report', 'summary.md'), 'utf-8');
+  assert.ok(md3.includes('4 tests not checked: their baseline has no record'), md3);
+
+  ws.passed();
+});
+
 // --- helpers -------------------------------------------------------------------------
 
 function makeWorkspace(referenceUrl, testUrl, config = {}) {

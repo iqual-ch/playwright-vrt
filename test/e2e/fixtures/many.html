@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Many</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  h1 { margin: 40px; font: 32px/1 sans-serif; color: #000; }
+</style>
+</head>
+<body>
+<h1>Many</h1>
+<script>
+  // On the test host: 120 missing resources and 25 different JS errors of 300 characters, more than a capture keeps.
+  if ('{{variant}}' === 'changed') {
+    for (let i = 0; i < 120; i++) fetch('/missing/item-' + String(i).padStart(3, '0')).catch(() => undefined);
+    for (let i = 0; i < 25; i++) setTimeout(() => { throw new Error('many ' + String.fromCharCode(97 + i) + ' ' + 'x'.repeat(300)); });
+  }
+</script>
+</body>
+</html>

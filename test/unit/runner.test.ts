@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { baselineLine, describeFailure, failureBudget, invalidResults, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
+import { baselineLine, describeFailure, failureBudget, invalidResults, keepReferenceRecords, testOnly, testOnlyLines, testOnlySentence, invalidSentence, noBaselineKind, noCaptureLine, referenceFailures, recordBaselineFailures, reusedBaseline, storedRunInvalid, writeSummary, parsePlaywrightResults, playwrightArgs, readPhaseResults, stoppedEarly, summarize } from '../../src/runner.js';
 import { mergeConfig } from '../../src/config.js';
+import { errorText } from '../../tests/capture.js';
 import type { Plan } from '../../src/preflight.js';
 
 function writeResults(outputDir: string, report: any): void {
@@ -631,4 +632,169 @@ test('writeSummary lists the captures that ended at the cap, and summary.json ha
   const none = tmpDir();
   writeSummary(none, config, summarize([r.outcomes[0], r.outcomes[3]], plan([])), plan([]), { source: 'captured', complete: true });
   assert.doesNotMatch(fs.readFileSync(path.join(none, 'summary.md'), 'utf-8'), /Capped captures/);
+});
+
+const RECORD = { broken: ['image 404 /a.png'], brokenTotal: 1, jsErrors: ['boom'], jsErrorsTotal: 1 };
+
+test('parsePlaywrightResults reads the broken resources and JS errors of the last attempt', () => {
+  const outputDir = tmpDir();
+  writeResults(outputDir, {
+    suites: [{
+      specs: [
+        spec('https://x/a', 'flaky', [
+          { status: 'failed', attachments: [captureAttachment({ ...RECORD, broken: ['script 404 /old.js'] })] },
+          { status: 'passed', attachments: [captureAttachment({ pageHeight: 2400, capturedHeight: 2400, ...RECORD })] },
+        ]),
+        spec('https://x/b', 'expected', [{ status: 'passed', attachments: [captureAttachment({ pageHeight: 2400, capturedHeight: 2400 })] }]),
+        spec('https://x/c', 'expected', [{ status: 'passed', attachments: [captureAttachment({ ...RECORD, broken: [404] })] }]),
+      ],
+    }],
+  });
+  const outcomes = parsePlaywrightResults(outputDir);
+  assert.deepEqual(outcomes.map(o => o.record), [RECORD, undefined, undefined]);
+  assert.deepEqual(outcomes[0].capture, { pageHeight: 2400, capturedHeight: 2400 });
+});
+
+test('keepReferenceRecords keeps the record of every captured baseline per viewport', () => {
+  const p = plan([{ url: 'https://x/a', path: '/a' }, { url: 'https://x/b', path: '/b' }]);
+  keepReferenceRecords(p, [
+    { url: 'https://x/a', project: 'desktop', status: 'passed', record: RECORD },
+    { url: 'https://x/a', project: 'mobile', status: 'flaky', record: { ...RECORD, jsErrors: [] } },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', record: RECORD },
+    { url: 'https://x/b', project: 'mobile', status: 'passed' },
+  ]);
+  assert.deepEqual(p.entries[0].referenceCapture, { desktop: RECORD, mobile: { ...RECORD, jsErrors: [] } });
+  assert.equal(p.entries[1].referenceCapture, undefined);
+});
+
+test('writeSummary leaves the capture records out of summary.json', () => {
+  const config = mergeConfig({ referenceUrl: 'https://r.example', testUrl: 'https://t.example' });
+  const r = summarize([{ url: 'https://x/a', project: 'desktop', status: 'passed', record: RECORD }], plan([]));
+  const dir = tmpDir();
+  writeSummary(dir, config, r, plan([]), { source: 'captured', complete: true });
+  const json = JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf-8'));
+  assert.deepEqual(json.outcomes, [{ url: 'https://x/a', project: 'desktop', status: 'passed' }]);
+});
+
+function record(broken: string[], jsErrors: string[] = [], totals: { brokenTotal?: number; jsErrorsTotal?: number } = {}) {
+  return { broken, brokenTotal: totals.brokenTotal ?? broken.length, jsErrors, jsErrorsTotal: totals.jsErrorsTotal ?? jsErrors.length };
+}
+
+test('testOnly: the resources and JS errors the reference capture did not have, by type and status', () => {
+  const reference = record(['image 404 /both.png', 'script 404 /old.js'], ['shared #']);
+  const test_ = record(['image 404 /both.png', 'image 404 /new.png', 'script 404 /a.js', 'script 404 /b.js', 'stylesheet 500 /c.css', 'image 404 /d.png', 'image 404 /e.png'], ['shared #', 'TypeError: x is undefined']);
+  assert.deepEqual(testOnly(test_, reference), {
+    resources: { 'image 404': 3, 'script 404': 2, 'stylesheet 500': 1 },
+    examples: ['image 404 /new.png', 'script 404 /a.js', 'script 404 /b.js', 'stylesheet 500 /c.css', 'image 404 /d.png'],
+    jsErrors: ['TypeError: x is undefined'],
+  });
+  assert.equal(testOnly(record(['image 404 /both.png'], ['shared #']), reference), undefined);
+});
+
+test('testOnly: marks a cut list on either side', () => {
+  const reference = record(['fetch 404 /a'], [], { brokenTotal: 150 });
+  assert.deepEqual(testOnly(record(['fetch 404 /b']), reference), { resources: { 'fetch 404': 1 }, examples: ['fetch 404 /b'], jsErrors: [], referenceTruncated: true });
+  assert.deepEqual(testOnly(record([], ['e'], { jsErrorsTotal: 25 }), record([])), { resources: {}, examples: [], jsErrors: ['e'], truncated: true });
+});
+
+test('summarize checks compared tests against the reference record of their viewport in plan.json, and counts those without one', () => {
+  const ref = record(['image 404 /both.png']);
+  const p = plan([
+    { url: 'https://x/a', path: '/a', referenceCapture: { desktop: ref, mobile: record(['image 404 /both.png', 'script 404 /app.js']) } },
+    { url: 'https://x/b', path: '/b', referenceCapture: { desktop: ref } },
+    { url: 'https://x/c', path: '/c' },
+    { url: 'https://x/d', path: '/d', baselineFailed: { desktop: 'reference unavailable: HTTP 503' }, referenceCapture: { desktop: ref } },
+    { url: 'https://x/e', path: '/e', referenceCapture: { desktop: ref } },
+    { url: 'https://x/f', path: '/f', referenceCapture: { desktop: { resources: ['image 404 /both.png'] } as any } },
+  ]);
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'passed', record: record(['image 404 /both.png', 'script 404 /app.js'], ['boom']) },
+    { url: 'https://x/a', project: 'mobile', status: 'passed', record: record(['image 404 /both.png', 'image 404 /m.png', 'script 404 /app.js']) },
+    { url: 'https://x/b', project: 'desktop', status: 'failed', message: '9 pixels differ (ratio 0.01)', reason: 'diff', record: record(['image 404 /both.png', 'script 404 /app.js'], ['boom']) },
+    { url: 'https://x/c', project: 'desktop', status: 'passed', record: record(['script 404 /app.js']) },
+    { url: 'https://x/d', project: 'desktop', status: 'skipped', record: record(['script 404 /app.js']) },
+    { url: 'https://x/e', project: 'desktop', status: 'notRun', record: record(['script 404 /app.js']) },
+    { url: 'https://x/f', project: 'desktop', status: 'passed', record: record(['script 404 /app.js']) },
+  ], p);
+  const found = { resources: { 'script 404': 1 }, examples: ['script 404 /app.js'], jsErrors: ['boom'] };
+  // The mobile reference had the script too; a malformed record counts as none.
+  const mobile = { resources: { 'image 404': 1 }, examples: ['image 404 /m.png'], jsErrors: [] };
+  assert.deepEqual(r.outcomes.map(o => o.testOnly), [found, mobile, found, undefined, undefined, undefined, undefined]);
+  // The same script and error on two URLs count once each, and URLs count once for all viewports.
+  assert.deepEqual(r.testOnly, { urls: 2, checkedUrls: 2, resources: { 'image 404': 1, 'script 404': 1 }, jsErrors: 1, referenceCut: 0, noReference: 2 });
+  // A report only: the statuses are those without it.
+  assert.deepEqual(r.outcomes.map(o => o.status), ['passed', 'passed', 'failed', 'passed', 'failed', 'notRun', 'passed']);
+  assert.deepEqual([r.passed, r.failed, r.notRun], [4, 2, 1]);
+  assert.equal(summarize([{ url: 'https://x/b', project: 'desktop', status: 'passed' }], p).testOnly, undefined);
+});
+
+test('summarize lists a test whose reference list was cut, without counting it', () => {
+  const p = plan([
+    { url: 'https://x/a', path: '/a', referenceCapture: { desktop: record(['fetch 404 /1'], [], { brokenTotal: 150 }) } },
+    { url: 'https://x/b', path: '/b', referenceCapture: { desktop: record([]) } },
+  ]);
+  const r = summarize([
+    { url: 'https://x/a', project: 'desktop', status: 'passed', record: record(['fetch 404 /2'], ['boom']) },
+    { url: 'https://x/b', project: 'desktop', status: 'passed', record: record(['image 404 /b.png']) },
+  ], p);
+  assert.equal(r.outcomes[0].testOnly?.referenceTruncated, true);
+  assert.deepEqual(r.testOnly, { urls: 1, checkedUrls: 2, resources: { 'image 404': 1 }, jsErrors: 0, referenceCut: 1, noReference: 0 });
+});
+
+test('summarize does not throw for a malformed record: the report is left out', () => {
+  const p = plan([{ url: 'https://x/a', path: '/a', referenceCapture: { desktop: record([]) } }]);
+  const r = summarize([{ url: 'https://x/a', project: 'desktop', status: 'passed', record: { broken: null } as any }], p);
+  assert.deepEqual([r.passed, r.testOnly, r.outcomes[0].testOnly], [1, undefined, undefined]);
+});
+
+test('testOnlySentence rolls up the resources by type and status, most frequent first', () => {
+  assert.equal(
+    testOnlySentence({ urls: 18, checkedUrls: 25, resources: { 'stylesheet 500': 3, 'image 404': 412 }, jsErrors: 2, referenceCut: 0, noReference: 0 }),
+    '415 distinct broken resources (412 image 404, 3 stylesheet 500) and 2 distinct JS errors on 18 of 25 URLs did not occur on the reference host.',
+  );
+  assert.equal(testOnlySentence({ urls: 1, checkedUrls: 1, resources: {}, jsErrors: 1, referenceCut: 0, noReference: 0 }), '1 distinct JS error on 1 of 1 URLs did not occur on the reference host.');
+  assert.equal(testOnlySentence({ urls: 0, checkedUrls: 3, resources: {}, jsErrors: 0, referenceCut: 1, noReference: 0 }), undefined);
+});
+
+test('testOnlyLines: a folded table with at most 3 paths and messages per URL, safe against markdown', () => {
+  const outcomes = [{
+    url: 'https://x/a|b', project: 'desktop', status: 'passed' as const,
+    testOnly: {
+      resources: { 'image 404': 4 },
+      examples: ['image 404 /a|1.png', 'image 404 /`b`.png', 'image 404 /c.png', 'image 404 /d.png'],
+      // As the recorder gives it for "first\rsecond <b>x</b>": a lone "\r" would end the table row.
+      jsErrors: ['**bold** | <details>', errorText('first\rsecond <b>x</b>'), 'three', 'four'],
+      truncated: true as const,
+    },
+  }];
+  const lines = testOnlyLines({ urls: 1, checkedUrls: 3, resources: { 'image 404': 4 }, jsErrors: 4, referenceCut: 0, noReference: 0 }, outcomes);
+  assert.deepEqual(lines, [
+    '', '### Only on the test host (report only)', '',
+    '4 distinct broken resources (4 image 404) and 4 distinct JS errors on 1 of 3 URLs did not occur on the reference host. The result does not depend on them. Lists are cut at 100 resources and 20 JS errors per page; "list cut" marks where.',
+    '', '<details>', '<summary>1 test</summary>', '',
+    '| URL | Broken resources | JS errors |', '|---|---|---|',
+    '| https://x/a\\|b [desktop] (list cut) | 4 image 404: `/a\\|1.png`, `` /`b`.png ``, `/c.png` and 1 more | `**bold** \\| <details>`, `first`, `three` and 1 more |',
+    '', '</details>',
+  ]);
+});
+
+test('testOnlyLines lists the tests whose reference list was cut and says that they are not counted', () => {
+  const outcomes = [{
+    url: 'https://x/a', project: 'desktop', status: 'passed' as const,
+    testOnly: { resources: { 'fetch 404': 1 }, examples: ['fetch 404 /2'], jsErrors: [], referenceTruncated: true as const },
+  }];
+  const lines = testOnlyLines({ urls: 0, checkedUrls: 1, resources: {}, jsErrors: 0, referenceCut: 1, noReference: 0 }, outcomes);
+  assert.deepEqual(lines.slice(0, 4), [
+    '', '### Only on the test host (report only)', '',
+    'Tests with a cut reference list (1) are listed but not counted: their entries may occur on the reference host too. The result does not depend on them. Lists are cut at 100 resources and 20 JS errors per page; "list cut" marks where.',
+  ]);
+  assert.ok(lines.includes('| https://x/a [desktop] (reference list cut) | 1 fetch 404: `/2` |  |'), lines.join('\n'));
+});
+
+test('testOnlyLines names the tests whose baseline has no reference record', () => {
+  const lines = testOnlyLines({ urls: 0, checkedUrls: 0, resources: {}, jsErrors: 0, referenceCut: 0, noReference: 3 }, []);
+  assert.deepEqual(lines, [
+    '', '### Only on the test host (report only)',
+    '', "3 tests not checked: their baseline has no record of the reference's broken resources and JS errors. A new baseline (--update-baseline) adds it.",
+  ]);
 });

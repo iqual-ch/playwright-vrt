@@ -7,7 +7,7 @@ import * as os from 'os';
 import { fileURLToPath } from 'url';
 import type { VRTConfig } from './config.js';
 import { resolvePlaywrightCli } from './browser.js';
-import { buildPlan, pathOf, probeHost, REFERENCE_UNAVAILABLE, type HostProbe, type Plan, type PlanEntry } from './preflight.js';
+import { buildPlan, pathOf, probeHost, REFERENCE_UNAVAILABLE, type CaptureRecord, type HostProbe, type Plan, type PlanEntry } from './preflight.js';
 import { countCandidates, countExtraPaths, EXTRA_PATHS_SECTION, type SectionStat, type SelectionStrategy } from './select.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -64,6 +64,42 @@ export interface TestOutcome {
   noBaselineKind?: NoBaselineKind;
   /** What the last attempt captured, from its "vrt-capture" attachment. */
   capture?: CaptureInfo;
+  /** Broken resources and JS errors of the last attempt; not written to summary.json. */
+  record?: CaptureRecord;
+  /** Broken resources and JS errors of the test host that the reference capture did not have. */
+  testOnly?: TestOnly;
+}
+
+/** Broken resources and JS errors of a test-host capture that its reference capture did not have. */
+export interface TestOnly {
+  /** Broken resources per "<resourceType> <status>". */
+  resources: Record<string, number>;
+  /** Up to 5 of them, as "<resourceType> <status> <pathname>". */
+  examples: string[];
+  /** First lines, digits as "#". */
+  jsErrors: string[];
+  /** The test host's list was cut at its limit, so there are more. */
+  truncated?: true;
+  /** The reference's list was cut at its limit, so some of these may occur there too. */
+  referenceTruncated?: true;
+}
+
+/**
+ * summary.json `testOnly`: totals over the compared tests. Each resource and
+ * JS error counts once, however many URLs and viewports have it.
+ */
+export interface TestOnlyTotals {
+  /** Distinct URLs with something on the test host only, out of the distinct URLs checked. */
+  urls: number;
+  checkedUrls: number;
+  /** Distinct broken resources per "<resourceType> <status>". */
+  resources: Record<string, number>;
+  /** Distinct JS errors. */
+  jsErrors: number;
+  /** Tests with test-only entries whose reference list was cut: listed, not counted, as the entries may occur on the reference too. */
+  referenceCut: number;
+  /** Compared tests whose baseline has no valid reference record; not checked. */
+  noReference: number;
 }
 
 export interface CaptureInfo {
@@ -88,6 +124,8 @@ export interface TestResults {
   stoppedEarly?: StoppedEarly;
   /** Set when the reference failed for too many tests; nothing was compared. */
   invalid?: RunInvalid;
+  /** Set when the test phase recorded broken resources and JS errors. */
+  testOnly?: TestOnlyTotals;
 }
 
 export interface RunInvalid {
@@ -234,6 +272,7 @@ export async function runVisualTests(options: RunnerOptions): Promise<TestResult
       });
       baselineOutcomes = readPhaseResults(outputDir, 'baseline', baselineExitCode);
       recordBaselineFailures(plan, baselineOutcomes);
+      keepReferenceRecords(plan, baselineOutcomes);
       writePlan(planPath, plan);
     }
 
@@ -350,13 +389,14 @@ async function preflight(
 }
 
 /**
- * Clears the baseline failures of an earlier capture. A reference that
+ * Clears the baseline failures and reference records of an earlier capture. A reference that
  * pre-flight found blocked gets its reason in every viewport, so that the
  * baseline phase skips it instead of loading it.
  */
 function resetBaselineFailures(plan: Plan, projects: string[]): void {
   for (const entry of plan.entries) {
     delete entry.baselineFailed;
+    delete entry.referenceCapture;
     if (entry.referenceBlocked) {
       entry.baselineFailed = Object.fromEntries(projects.map(p => [p, entry.referenceBlocked!]));
     }
@@ -626,6 +666,19 @@ export function recordBaselineFailures(plan: Plan, outcomes: TestOutcome[]): Tes
 }
 
 /**
+ * Keeps in the plan the broken resources and JS errors of every reference
+ * capture that became a baseline, so that a run with a cached baseline can
+ * tell what occurs on the test host only.
+ */
+export function keepReferenceRecords(plan: Plan, outcomes: TestOutcome[]): void {
+  for (const outcome of outcomes) {
+    if ((outcome.status !== 'passed' && outcome.status !== 'flaky') || !outcome.record) continue;
+    const entry = plan.entries.find(e => e.url === outcome.url);
+    if (entry) entry.referenceCapture = { ...entry.referenceCapture, [outcome.project]: outcome.record };
+  }
+}
+
+/**
  * Outcomes of a Playwright phase. Throws when Playwright ended without
  * results, for example because it was killed before its reporters ran.
  */
@@ -718,6 +771,8 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
         const outcome: TestOutcome = failure ? { url, project, status, message: failure.text, reason: failure.reason } : { url, project, status };
         const capture = captureOf(last);
         if (capture) outcome.capture = capture;
+        const record = recordOf(last);
+        if (record) outcome.record = record;
         outcomes.push(outcome);
       }
     }
@@ -736,16 +791,34 @@ export function parsePlaywrightResults(outputDir: string): TestOutcome[] {
 /** Attachment of tests/vrt.spec.js with what an attempt captured; its body is base64 in results.json. */
 const CAPTURE_ATTACHMENT = 'vrt-capture';
 
-/** The capture record of a Playwright test result, if it has a valid one. */
-function captureOf(result: any): CaptureInfo | undefined {
+/** The "vrt-capture" attachment of a Playwright test result, parsed, if it has one. */
+function captureAttachment(result: any): any {
   const attachment = (result?.attachments || []).find((a: any) => a?.name === CAPTURE_ATTACHMENT && typeof a.body === 'string');
   if (!attachment) return undefined;
   try {
-    const { pageHeight, capturedHeight } = JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf-8'));
-    return Number.isFinite(pageHeight) && Number.isFinite(capturedHeight) ? { pageHeight, capturedHeight } : undefined;
+    return JSON.parse(Buffer.from(attachment.body, 'base64').toString('utf-8'));
   } catch {
     return undefined;
   }
+}
+
+/** The page and capture height of a Playwright test result, if it has valid ones. */
+function captureOf(result: any): CaptureInfo | undefined {
+  const { pageHeight, capturedHeight } = captureAttachment(result) ?? {};
+  return Number.isFinite(pageHeight) && Number.isFinite(capturedHeight) ? { pageHeight, capturedHeight } : undefined;
+}
+
+/** The broken resources and JS errors of a Playwright test result, if it has a valid record. */
+function recordOf(result: any): CaptureRecord | undefined {
+  const { broken, brokenTotal, jsErrors, jsErrorsTotal } = captureAttachment(result) ?? {};
+  const record = { broken, brokenTotal, jsErrors, jsErrorsTotal };
+  return isCaptureRecord(record) ? record : undefined;
+}
+
+/** Whether a value read from an attachment or from plan.json has the shape of a capture record. */
+function isCaptureRecord(value: any): value is CaptureRecord {
+  const strings = (list: unknown) => Array.isArray(list) && list.every(item => typeof item === 'string');
+  return strings(value?.broken) && strings(value?.jsErrors) && Number.isFinite(value?.brokenTotal) && Number.isFinite(value?.jsErrorsTotal);
 }
 
 /** Whether the capture ended at the cap, above the bottom of the page. */
@@ -771,7 +844,83 @@ export function summarize(outcomes: TestOutcome[], plan: Plan): TestResults {
     else if (o.status === 'notRun') results.notRun++;
     else results.failed++;
   }
+  try {
+    results.testOnly = checkTestOnly(outcomes, byUrl);
+  } catch {
+    // A report only: whatever goes wrong here must not change the run.
+    for (const o of outcomes) delete o.testOnly;
+  }
   return results;
+}
+
+/** Examples of test-only resources per outcome in summary.json. */
+const MAX_EXAMPLES = 5;
+
+/**
+ * Sets `testOnly` on every compared outcome whose capture had broken
+ * resources or JS errors that the reference capture of its baseline did not
+ * have, and returns the totals. A report only: no status changes.
+ */
+function checkTestOnly(outcomes: TestOutcome[], byUrl: Map<string, PlanEntry>): TestOnlyTotals | undefined {
+  let referenceCut = 0;
+  let noReference = 0;
+  const checked = new Set<string>();
+  const found = new Set<string>();
+  const keys = new Set<string>();
+  const messages = new Set<string>();
+  for (const o of outcomes) {
+    if (!o.record || o.noBaseline || o.status === 'notRun') continue;
+    const reference = byUrl.get(o.url)?.referenceCapture?.[o.project];
+    if (!isCaptureRecord(reference)) {
+      noReference++;
+      continue;
+    }
+    checked.add(o.url);
+    const only = testOnly(o.record, reference);
+    if (!only) continue;
+    o.testOnly = only;
+    if (only.referenceTruncated) {
+      referenceCut++;
+      continue;
+    }
+    found.add(o.url);
+    for (const key of testOnlyKeys(o.record, reference)) keys.add(key);
+    for (const message of only.jsErrors) messages.add(message);
+  }
+  if (checked.size === 0 && noReference === 0) return undefined;
+  return { urls: found.size, checkedUrls: checked.size, resources: countBuckets([...keys]), jsErrors: messages.size, referenceCut, noReference };
+}
+
+/** What the test capture recorded and the reference capture did not; undefined when nothing. */
+export function testOnly(test: CaptureRecord, reference: CaptureRecord): TestOnly | undefined {
+  const referenceErrors = new Set(reference.jsErrors);
+  const keys = testOnlyKeys(test, reference);
+  const jsErrors = test.jsErrors.filter(m => !referenceErrors.has(m));
+  if (keys.length === 0 && jsErrors.length === 0) return undefined;
+  const only: TestOnly = { resources: countBuckets(keys), examples: keys.slice(0, MAX_EXAMPLES), jsErrors };
+  if (isCut(test)) only.truncated = true;
+  if (isCut(reference)) only.referenceTruncated = true;
+  return only;
+}
+
+function testOnlyKeys(test: CaptureRecord, reference: CaptureRecord): string[] {
+  const referenceKeys = new Set(reference.broken);
+  return test.broken.filter(k => !referenceKeys.has(k));
+}
+
+/** Resource keys counted per "<resourceType> <status>". */
+function countBuckets(keys: string[]): Record<string, number> {
+  const buckets: Record<string, number> = {};
+  for (const key of keys) {
+    const bucket = key.split(' ', 2).join(' ');
+    buckets[bucket] = (buckets[bucket] ?? 0) + 1;
+  }
+  return buckets;
+}
+
+/** Whether a record lost entries at its limits. */
+function isCut(record: CaptureRecord): boolean {
+  return record.brokenTotal > record.broken.length || record.jsErrorsTotal > record.jsErrors.length;
 }
 
 /**
@@ -888,6 +1037,68 @@ function codeCell(text: string): string {
   return `${fence}${pad}${text.replace(/\|/g, '\\|')}${pad}${fence}`;
 }
 
+/** Paths and messages per URL in the summary.md table. */
+const MD_EXAMPLES = 3;
+
+/**
+ * The roll-up sentence of the test-only report, each resource and error
+ * counted once: "3 distinct broken resources (2 script 404, 1 stylesheet
+ * 404) and 1 distinct JS error on 2 of 25 URLs ...".
+ */
+export function testOnlySentence(totals: TestOnlyTotals): string | undefined {
+  if (totals.urls === 0) return undefined;
+  const buckets = Object.entries(totals.resources).sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
+  const resources = buckets.reduce((n, [, c]) => n + c, 0);
+  const parts: string[] = [];
+  if (resources > 0) parts.push(`${plural(resources, 'distinct broken resource')} (${buckets.map(([b, c]) => `${c} ${b}`).join(', ')})`);
+  if (totals.jsErrors > 0) parts.push(plural(totals.jsErrors, 'distinct JS error'));
+  return `${parts.join(' and ')} on ${totals.urls} of ${totals.checkedUrls} URLs did not occur on the reference host.`;
+}
+
+/**
+ * The section "Only on the test host (report only)": the roll-up sentence,
+ * then one table row per test, folded, with a few paths and messages each.
+ */
+export function testOnlyLines(totals: TestOnlyTotals, outcomes: TestOutcome[]): string[] {
+  const rows = outcomes.filter(o => o.testOnly);
+  const heading = ['', '### Only on the test host (report only)'];
+  const lines: string[] = [];
+  if (rows.length > 0) {
+    const cut = rows.some(o => o.testOnly!.truncated || o.testOnly!.referenceTruncated);
+    const text = [
+      testOnlySentence(totals),
+      totals.referenceCut > 0 ? `Tests with a cut reference list (${totals.referenceCut}) are listed but not counted: their entries may occur on the reference host too.` : undefined,
+      'The result does not depend on them.',
+      cut ? 'Lists are cut at 100 resources and 20 JS errors per page; "list cut" marks where.' : undefined,
+    ];
+    lines.push(...heading, '', text.filter(Boolean).join(' '));
+    lines.push('', '<details>', `<summary>${plural(rows.length, 'test')}</summary>`, '');
+    lines.push('| URL | Broken resources | JS errors |', '|---|---|---|');
+    for (const o of rows) lines.push(testOnlyRow(o));
+    lines.push('', '</details>');
+  }
+  if (totals.noReference > 0) {
+    if (rows.length === 0) lines.push(...heading);
+    lines.push('', `${plural(totals.noReference, 'test')} not checked: their baseline has no record of the reference's broken resources and JS errors. A new baseline (--update-baseline) adds it.`);
+  }
+  return lines;
+}
+
+function testOnlyRow(o: TestOutcome): string {
+  const only = o.testOnly!;
+  const marks = [only.truncated ? 'list cut' : '', only.referenceTruncated ? 'reference list cut' : ''].filter(Boolean);
+  const url = `${o.url.replace(/\|/g, '\\|')} [${o.project}]${marks.length ? ` (${marks.join(', ')})` : ''}`;
+  const buckets = Object.entries(only.resources).map(([b, n]) => `${n} ${b}`).join(', ');
+  const paths = only.examples.slice(0, MD_EXAMPLES).map(k => codeCell(k.split(' ').slice(2).join(' ')));
+  const resources = buckets ? `${buckets}: ${paths.join(', ')}${moreText(Object.values(only.resources).reduce((n, c) => n + c, 0) - paths.length)}` : '';
+  const errors = only.jsErrors.slice(0, MD_EXAMPLES).map(codeCell).join(', ') + moreText(only.jsErrors.length - MD_EXAMPLES);
+  return `| ${url} | ${resources} | ${errors} |`;
+}
+
+function moreText(n: number): string {
+  return n > 0 ? ` and ${n} more` : '';
+}
+
 export function writeSummary(
   outputDir: string,
   config: VRTConfig,
@@ -965,6 +1176,7 @@ export function writeSummary(
       lines.push(`- ${o.url} [${o.project}]: page ${px(o.capture!.pageHeight)} px on the test host; compared the first ${px(o.capture!.capturedHeight)} px`);
     }
   }
+  if (results.testOnly) lines.push(...testOnlyLines(results.testOnly, results.outcomes));
   if (noted.length > 0) {
     lines.push('', '### Pre-flight notes', '');
     for (const e of noted) lines.push(`- ${e.url}: ${e.notes!.join('; ')}`);
@@ -984,8 +1196,9 @@ export function writeSummary(
     total: results.total,
     stoppedEarly: results.stoppedEarly,
     invalid: results.invalid,
+    testOnly: results.testOnly,
     baseline: { source: baseline.source, complete: baseline.complete, createdAt: baseline.createdAt },
-    outcomes: results.outcomes,
+    outcomes: results.outcomes.map(({ record, ...outcome }) => outcome),
     preflightNotes: noted.map(e => ({ url: e.url, notes: e.notes })),
     selection,
   }, null, 2), 'utf-8');
@@ -1015,6 +1228,9 @@ export function printResults(results: TestResults, config: VRTConfig): void {
   if (stop) {
     console.log(`\n⏹️  Stopped early: ${stop.failedUrls} of ${stop.totalUrls} URLs failed, ${stop.notTested.length} not tested. ${FAIL_FAST_HINT}`);
   }
+
+  const testOnly = results.testOnly && testOnlySentence(results.testOnly);
+  if (testOnly) console.log(`\nℹ️  Only on the test host (report only): ${testOnly}`);
 
   if (results.invalid) {
     console.log(`\n❌ ${invalidSentence(results)}`);
