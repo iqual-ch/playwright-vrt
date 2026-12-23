@@ -455,6 +455,8 @@ export interface SelectionInfo {
   sections: SectionStat[];
   /** URLs and picks per language, main language first; only on a site in several languages. */
   languages?: LanguageStat[];
+  /** The sitemaps that could not be read, "<url>: <reason>"; only when the run went on with the others. */
+  notRead?: string[];
 }
 
 function readSelection(file: string): SelectionInfo | undefined {
@@ -487,18 +489,27 @@ export function selectionSentence(selection: SelectionInfo): string {
     + `and ${picked - extra} of the other ${inSections} ${before}.`;
 }
 
+/** The sitemaps not read that the summary names; summary.json names all. */
+const MAX_NOT_READ_LINES = 5;
+
 /**
  * Markdown lines with the selection sentence and the section table, folded
  * in a <details> block so that the step summary of a passing run stays short.
  * GitHub renders the table only with the blank lines around it.
  */
 export function selectionLines(selection: SelectionInfo): string[] {
-  const lines = [
-    '', '### URL selection', '',
+  const lines = ['', '### URL selection', ''];
+  // Above the folded block, so that it is seen.
+  const notRead = selection.notRead || [];
+  for (const text of notRead.slice(0, MAX_NOT_READ_LINES)) lines.push(`⚠️ Sitemap incomplete: ${codeSpan(text)}`, '');
+  if (notRead.length > MAX_NOT_READ_LINES) {
+    lines.push(`⚠️ Sitemap incomplete: ${notRead.length - MAX_NOT_READ_LINES} more, listed in \`notRead\` of \`summary.json\``, '');
+  }
+  lines.push(
     '<details>',
     `<summary>${selectionSentence(selection)}</summary>`,
     '',
-  ];
+  );
   if (selection.languages) {
     lines.push('| Language | Picked | URLs |', '|---|---:|---:|');
     selection.languages.forEach((l, i) => lines.push(`| ${codeCell(l.language)}${i === 0 ? ' (main)' : ''} | ${l.picked} | ${l.total} |`));
@@ -524,10 +535,15 @@ function plural(n: number, word: string): string {
  * end the cell, or backticks, which need a longer fence.
  */
 function codeCell(text: string): string {
+  return codeSpan(text.replace(/\|/g, '\\|'));
+}
+
+/** Code span with a fence longer than any run of backticks in the text. */
+function codeSpan(text: string): string {
   const longest = Math.max(0, ...(text.match(/`+/g) || []).map(run => run.length));
   const fence = '`'.repeat(longest + 1);
   const pad = longest > 0 ? ' ' : '';
-  return `${fence}${pad}${text.replace(/\|/g, '\\|')}${pad}${fence}`;
+  return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 function writeSummary(outputDir: string, config: VRTConfig, results: TestResults, plan: Plan, selection?: SelectionInfo): void {

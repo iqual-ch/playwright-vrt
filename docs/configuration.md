@@ -40,12 +40,12 @@ Nested keys are written as objects: `settle.scroll` is `"settle": { "scroll": fa
 |---|---|---|
 | `referenceUrl` | unset | Host the baselines are taken from. If unset, the test host is its own reference; see [Baseline and cache](baseline-and-cache.md#where-the-baseline-comes-from). |
 | `testUrl` | unset | Host compared against the baselines. Required, in the file or with `--test`. |
-| `sitemapPath` | `/sitemap.xml` | Path of the sitemap on the reference host, or an absolute URL. See [URL selection](url-selection.md#collect-filter-select). |
+| `sitemapPath` | `/sitemap.xml` | Path of the sitemap on the reference host, an absolute URL, or a list of up to 10 paths on the reference host, for example `["/de/sitemap.xml", "/fr/sitemap.xml"]`. See [Reading the sitemap](url-selection.md#reading-the-sitemap). |
 | `maxUrls` | `25` | Upper limit of URLs tested (a positive integer), `extraPaths` included; only `extraPaths` can exceed it. `--max-urls` overrides it. See [URL selection](url-selection.md). |
 | `selection` | `sectionRotation` | How the URLs are picked when there are more than `maxUrls`: `sectionRotation`, `ordered` (the first `maxUrls`) or `reverse` (the last `maxUrls`). See [Strategies](url-selection.md#strategies). |
 | `extraPaths` | unset | Paths always tested, before the selected URLs, for example `["/de/cart"]`. They count against `maxUrls`; see [Extra paths](url-selection.md#extra-paths). |
 | `languages` | `weighted` | On a site in several languages with `sectionRotation`: `weighted` gives each language a share of `maxUrls`, `off` selects as 0.8. See [Languages](url-selection.md#languages). |
-| `mainLanguage` | unset | Language code of the main language, for example `"de"` or `"fr-CH"`. By default the language with the most sitemap URLs. See [Languages](url-selection.md#languages). |
+| `mainLanguage` | unset | Language code of the main language, for example `"de"` or `"fr-CH"`. By default the language with the most URLs in the sitemap, or in the first sitemap of a `sitemapPath` list that returned URLs. See [Languages](url-selection.md#languages). |
 | `exclude` | `[]` | Glob patterns (micromatch) matched against the path and query string. `"/de/**"` matches `/de` and everything below it; `"/de"` matches only the page `/de`. A matching URL is not tested. Use it for URLs that behave differently on the two hosts (redirects to other domains, SSO, search). |
 | `include` | `["*"]` | Glob patterns like in `exclude`; only matching URLs are tested. `*` matches every path. An empty list tests every URL. |
 | `crawlOptions.maxDepth` | `1` | Has no effect: the crawler reads the homepage and the links on it only. |
@@ -77,6 +77,7 @@ The config is checked before Chromium is installed and before any request is sen
 - `viewports` is empty, or a viewport has no `name` or a `width` or `height` of 0 or less.
 - `threshold.maxDiffPixelRatio` or `threshold.threshold` is outside 0–1, or `threshold.maxDiffPixels` is below 0.
 - `maxUrls` or `workers` is not a positive integer.
+- `sitemapPath` is neither a string nor a list (`false` and `0` too), is an empty list or lists more than 10 sitemaps, or an entry of the list is not a path on the reference host starting with `/`. A string is not checked.
 - `selection` is not one of `sectionRotation`, `ordered` or `reverse`.
 - `languages` is not `weighted` or `off`.
 - `mainLanguage` is not a language code such as `"de"` or `"fr-CH"`. A code without URLs on the site is not an error; it prints a warning.

@@ -11,6 +11,8 @@ Sites in several languages test other URLs than with 0.8, and they get new basel
 - Check the language and section tables of the first run. Set `mainLanguage` where two languages have about the same number of pages.
 - To keep the 0.8 picks, set `"languages": "off"`.
 
+`sitemapPath` can now be a list; see [Reading the sitemap](url-selection.md#reading-the-sitemap). A list of two or more sitemaps needs this version: an older CLI requests them as one joined path, finds no sitemap there and falls back to the crawler. A value that is neither a string nor a list, such as `false` or `0`, is now a config error; before, `false` and `0` meant `/sitemap.xml`. `null` still does.
+
 The CLI reads the sitemap with its own reader instead of the `sitemapper` package. A valid sitemap within the [limits](url-selection.md#reading-the-sitemap) gives the same URLs in the same order. These differences can matter:
 
 - A sitemap index is read up to the limits; before, all of its sitemaps were read. A larger index gives fewer URLs, so the selection can change.

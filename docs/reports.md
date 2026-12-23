@@ -61,6 +61,10 @@ On a site in [several languages](url-selection.md#languages) a table with the UR
   Languages: de 22 of 60 (main), fr 3 of 45
 ```
 
+A sitemap that could not be read while others could, such as one of a `sitemapPath` list or a child of a sitemap index, is named above the folded block, as in the console warning. `summary.md` names up to 5, `summary.json` all of them. For example:
+
+> ⚠️ Sitemap incomplete: `https://www.example.com/it/sitemap.xml: HTTP 404`
+
 `summary.json` has the same data under `selection`, and `playwright-snapshots/selection.json` keeps it for cached runs:
 
 | Field | Meaning |
@@ -71,6 +75,9 @@ On a site in [several languages](url-selection.md#languages) a table with the UR
 | `filtered` | Distinct URLs the selection picked from: the filtered source URLs, on a site in several languages with the alternates, plus the extra paths not among them. |
 | `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`. On a site in several languages the groups of all languages with the same name are added up. |
 | `languages` | `language`, `total` and `picked` per language: the main language first, then the largest first. URLs without a language belong to the main language; when that is the URLs without a prefix, it is shown as `(no prefix)`. Only on a site in several languages. |
+| `notRead` | The sitemaps that could not be read, as `"<url>: <reason>"`; see below. Only when the run went on with the URLs of other sitemaps; when none could be read, `source` is `crawl`. |
+
+When a sitemap index stops early, `notRead` has its URL with the number of sitemaps that were not read, for example `https://www.example.com/sitemap.xml: 2 more sitemaps not read (3 sitemaps failed)`. A sitemap of the list that a [limit](url-selection.md#reading-the-sitemap) left out is named as `<url>: not read (limit of 50 sitemaps reached)`. A text longer than 300 characters is cut.
 
 ## Pre-flight notes and plan.json
 
@@ -106,6 +113,6 @@ Go through the sections of `summary.md`:
 - **No baseline from the reference host.** The capture on the reference host failed; the entry gives the error, and the [pre-flight note](#pre-flight-notes-and-planjson) of the URL often names the cause. Fix the cause first: for a Cloudflare challenge, let the runner's requests pass the firewall of the reference host (for example a rule that matches a header set with `extraHTTPHeaders`); for `extra path not found`, correct or remove the entry in `extraPaths`; for a timeout, check the page on the reference host or `exclude` it. Then create a new baseline: [`--update-baseline`](baseline-and-cache.md#forcing-a-new-baseline) on the command line, or [a new cache key](github-action.md#regenerating-the-baseline) in the GitHub Action.
 - **Flaky (passed on retry).** These tests passed and do not fail the run. A page that is often flaky is a candidate for `mask`, `hide` or `exclude`.
 - **Pre-flight notes.** Differences between the hosts that pre-flight found before the screenshots. Use `exclude` for URLs where they are expected; extra paths ignore `exclude`.
-- **URL selection.** Check that the tested pages are the ones you expect; see [URL selection](url-selection.md).
+- **URL selection.** Check that the tested pages are the ones you expect. A "Sitemap incomplete" line means that the pages of that sitemap were not considered; see [URL selection](url-selection.md).
 
 A run that ends with exit code 2 stopped before or during the tests and may have written no summary; the console output names the error. See [Exit codes](cli.md#exit-codes).

@@ -6,7 +6,7 @@ This page explains which URLs a run tests and why.
 
 The URLs are chosen in three steps:
 
-1. **Collect** - All URLs of the sitemap at `sitemapPath`, and their hreflang alternates on the reference host. `sitemapPath` is a path on the reference host or an absolute URL. Sitemap indexes are followed; see [Reading the sitemap](#reading-the-sitemap). If the sitemap can't be read or is empty, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
+1. **Collect** - All URLs of the sitemap at `sitemapPath`, and their hreflang alternates on the reference host. `sitemapPath` is a path on the reference host, an absolute URL or a list of paths. Sitemap indexes are followed; see [Reading the sitemap](#reading-the-sitemap). If no URL can be read from any sitemap, the crawler takes the homepage of the reference host and the links on it instead. It records the homepage URL after redirects and the links to the same hostname, without the fragment and, by default, without a trailing slash (`crawlOptions.removeTrailingSlash`). It does not follow the links. If the homepage cannot be loaded, the reference URL is the only URL.
 2. **Filter** - Only URLs on the reference host that match `include` and not `exclude` are kept, alternates included. A sitemap entry that is not an absolute URL is skipped. Duplicates are removed; the first occurrence keeps its place.
 3. **Select** - The `extraPaths` come first and take their slots from `maxUrls`. If the other URLs fit into the remaining slots, all of them are tested; otherwise `selection` picks as many as fit. On a site in several languages each language gets its share of the slots, and `sectionRotation` picks inside each language; see [Languages](#languages).
 
@@ -14,15 +14,24 @@ The tested URLs keep their sitemap order, after the extra paths; alternates come
 
 ## Reading the sitemap
 
-The sitemaps are read one after the other, in the order in which an index lists them. A sitemap listed twice is read once. Gzip files are unpacked. These limits apply:
+`sitemapPath` can be a list of up to 10 paths on the reference host, for a site with one sitemap per language or per content type:
+
+```json
+{
+  "sitemapPath": ["/de/sitemap.xml", "/fr/sitemap.xml"]
+}
+```
+
+The sitemaps are read one after the other, in the order of the list and, in a sitemap index, in the order of the index. Their URLs follow each other in that order. A sitemap listed twice is read once. Gzip files are unpacked. These limits apply:
 
 - Each sitemap may take 15 s, retries included, and may be 50 MB in size, unpacked.
 - A sitemap index is followed two levels deep.
-- Reading stops after 50 sitemaps, 100,000 URLs or 3 sitemaps that cannot be fetched. The sitemap that passes the 100,000 URLs is still read in full.
+- Reading stops after 50 sitemaps or 100,000 URLs, both for the whole list. The sitemap that passes the 100,000 URLs is still read in full.
+- After 3 sitemaps that cannot be fetched, the rest of the same list entry is skipped, and reading goes on with the next entry.
 
 A network error or a temporary HTTP status (such as 429 or 503) is tried again up to two times; a `Retry-After` header is respected. A sitemap that is cut off before its closing tag is not used at all.
 
-When a part cannot be read, the run goes on with the URLs that were read. The console names each gap in a line `Sitemap incomplete: <url>: <reason>`. Which hosts get the configured headers is described under [Request headers](how-it-works.md#request-headers).
+When a part cannot be read, the run goes on with the URLs that were read. The console names each gap in a line `Sitemap incomplete: <url>: <reason>`, and the [run summary](reports.md#url-selection) names it too. Which hosts get the configured headers is described under [Request headers](how-it-works.md#request-headers).
 
 ## Strategies
 
@@ -49,7 +58,7 @@ When a part cannot be read, the run goes on with the URLs that were read. The co
 On a site in several languages the main language and each other language get their own share of `maxUrls`, and `sectionRotation` picks inside each language. The translations that the sitemap lists only as hreflang alternates (`<xhtml:link rel="alternate" hreflang="fr" href="...">`) are tested too. Crawled URLs have no alternates, but are split between the languages in the same way.
 
 - **Language of a URL.** A first path segment `de`, `fr`, `it`, `en` or `rm`, or an hreflang code of the sitemap (`es`, `pt-br` and its `pt`), is the language. Otherwise the hreflang that names the URL in the sitemap is its language. A URL without either belongs to the main language, unless the sitemap names its unprefixed URLs with one single hreflang code: then all unprefixed URLs have that language, also those without an hreflang. A top-level section named like a language code (`/en/...` on a German site) counts as a language.
-- **Main language.** The language with the most URLs in the sitemap (after `include`/`exclude`), not counting the alternates; on a tie the one that comes first. URLs without a language belong to the main language.
+- **Main language.** The language with the most URLs in the sitemap (after `include`/`exclude`), not counting the alternates; on a tie the one that comes first. With a list in `sitemapPath` only the first sitemap that returned URLs counts, so list the sitemap of the main language first. If `include` and `exclude` leave none of its URLs, the language with the most URLs of all sitemaps, alternates included, is the main language. URLs without a language belong to the main language.
 - **`mainLanguage`.** Set it where two languages have about the same number of pages, so that one page more or less does not switch the main language. It must name a language that has URLs, or the URLs without a prefix when they are the detected main language; otherwise the CLI prints a warning and uses the detected one. It only matters for `sectionRotation` with `"languages": "weighted"`. When the sitemap fits, it changes only which language gets the free slots last.
 - **Shares.** When the sitemap URLs do not fit into the slots that the extra paths leave of `maxUrls`, each other language gets `floor(slots / (6 + number of other languages))` of them and the main language the rest, about 6 to 1. With `maxUrls: 25`: 22 + 3 for two languages, 19 + 3 + 3 for three, 19 + 2 + 2 + 2 for four. Each other language gets one slot at least, as long as one slot is left for the main language. Slots a language cannot use go to the main language, then to the others in turn.
 - **The sitemap fits.** When all sitemap URLs (after `include`/`exclude`) fit into those slots, all of them are tested, and the free slots go to the alternates, one per language in turn. With exactly as many sitemap URLs as slots, no slot is left for a language that has only alternates. The CLI prints a warning that names the languages without a slot.

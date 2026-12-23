@@ -16,16 +16,25 @@ export interface URLCollectionResult {
   sections: SectionStat[];
   /** URLs and picks per language, main language first; only on a site in several languages. */
   languages?: LanguageStat[];
+  /** The sitemaps that could not be read, "<url>: <reason>"; only when the run went on with the others. */
+  notRead?: string[];
+}
+
+/** What the sitemaps returned, and what could not be read, "<url>: <reason>". */
+export interface SitemapRead {
+  entries: SitemapEntry[];
+  notRead: string[];
 }
 
 export async function collectURLs(config: VRTConfig): Promise<URLCollectionResult> {
   let entries: LanguageEntry[];
   let source: 'sitemap' | 'crawl' = 'sitemap';
+  let notRead: string[] = [];
   const headers = config.extraHTTPHeaders || {};
 
   // Try sitemap first
   try {
-    entries = await collectFromSitemap(config.referenceUrl, config.sitemapPath || '/sitemap.xml', headers);
+    ({ entries, notRead } = await collectFromSitemap(config.referenceUrl, config.sitemapPath || '/sitemap.xml', headers));
   } catch (error) {
     console.warn(`⚠️ Sitemap fetch failed (${error instanceof Error ? error.message : error}), falling back to crawler`);
     // Fallback to crawling; crawled URLs have no alternates.
@@ -48,25 +57,38 @@ export async function collectURLs(config: VRTConfig): Promise<URLCollectionResul
     strategy: selection.strategy,
     sections: selection.sections,
     ...(selection.languages ? { languages: selection.languages } : {}),
+    ...(notRead.length > 0 ? { notRead } : {}),
   };
 }
 
-/** The entries of the sitemap with their hreflang alternates; throws when no entry can be read. */
-export async function collectFromSitemap(baseUrl: string, sitemapPath: string, headers: Record<string, string>): Promise<SitemapEntry[]> {
-  const sitemapUrl = new URL(sitemapPath, baseUrl).toString();
-  const { entries, problems } = await readSitemaps([sitemapUrl], { headers, referenceHost: new URL(baseUrl).hostname });
+/**
+ * The entries of the sitemaps with their hreflang alternates, in list order;
+ * each path is resolved against the reference URL. Throws when no entry can be read.
+ */
+export async function collectFromSitemap(baseUrl: string, sitemapPath: string | string[], headers: Record<string, string>): Promise<SitemapRead> {
+  const sitemapUrls = Array.isArray(sitemapPath)
+    // Without the fragment, so that a sitemap listed twice is read once.
+    ? sitemapPath.map(p => Object.assign(new URL(p, baseUrl), { hash: '' }).toString())
+    : [new URL(sitemapPath, baseUrl).toString()];
+  const { entries, problems } = await readSitemaps(sitemapUrls, { headers, referenceHost: new URL(baseUrl).hostname });
 
   if (entries.length === 0) {
     throw new Error(problems.length > 0 ? problems.map(describeProblem).join('; ') : 'No URLs found in sitemap');
   }
   // The run goes on with what was read.
-  for (const problem of problems) console.warn(`⚠️ Sitemap incomplete: ${describeProblem(problem)}`);
+  const notRead = problems.map(describeProblem);
+  for (const text of notRead) console.warn(`⚠️ Sitemap incomplete: ${text}`);
 
-  return entries;
+  return { entries, notRead };
 }
 
+/** The longest problem text; the rest is cut. */
+const MAX_PROBLEM_LENGTH = 300;
+
+/** "<url>: <message>" on one line, as the URL can be any text taken from a sitemap. */
 function describeProblem(problem: SitemapProblem): string {
-  return `${problem.url}: ${problem.message}`;
+  const text = `${problem.url}: ${problem.message}`.replace(/\s+/g, ' ').trim();
+  return text.length > MAX_PROBLEM_LENGTH ? `${text.slice(0, MAX_PROBLEM_LENGTH - 1)}…` : text;
 }
 
 async function crawlWebsite(

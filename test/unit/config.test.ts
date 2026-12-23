@@ -167,3 +167,71 @@ test('the unknown-key warning does not name languages or mainLanguage', (t) => {
   validateConfig(config);
   assert.equal(warn.mock.callCount(), 0);
 });
+
+test('validateConfig takes a sitemapPath string as before, without a check', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const sitemapPath of ['/sitemap.xml', 'sitemap.xml', 'https://c.example/sitemap.xml', '', null]) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, sitemapPath: sitemapPath as any })), JSON.stringify(sitemapPath));
+  }
+});
+
+test('validateConfig accepts a list of sitemap paths on the reference host', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example/de/' };
+  const ten = Array.from({ length: 10 }, (_, i) => `/sitemap-${i}.xml`);
+  for (const sitemapPath of [['/sitemap.xml'], ['/de/sitemap.xml', '/fr/sitemap.xml?page=1'], ten]) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, sitemapPath })), JSON.stringify(sitemapPath));
+  }
+});
+
+test('validateConfig rejects a sitemapPath that is neither a path nor a list', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const sitemapPath of [42, true, false, { de: '/de/sitemap.xml' }]) {
+    assert.throws(
+      () => validateConfig(mergeConfig({ ...base, sitemapPath: sitemapPath as any })),
+      { message: 'sitemapPath must be a path such as "/sitemap.xml" or a list of such paths' },
+      JSON.stringify(sitemapPath),
+    );
+  }
+});
+
+test('validateConfig rejects an empty sitemapPath list', () => {
+  assert.throws(
+    () => validateConfig(mergeConfig({ testUrl: 'https://a.example', referenceUrl: 'https://b.example', sitemapPath: [] })),
+    { message: 'sitemapPath must not be empty: list at least one sitemap, or remove "sitemapPath" to read /sitemap.xml' },
+  );
+});
+
+test('validateConfig names the first sitemapPath entry that is not a path on the reference host', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  const cases: [unknown[], string][] = [
+    [['/de/sitemap.xml', 'fr/sitemap.xml'], '"fr/sitemap.xml"'],
+    [['https://b.example/sitemap.xml'], '"https://b.example/sitemap.xml"'],
+    [['//c.example/sitemap.xml'], '"//c.example/sitemap.xml"'],
+    [['/sitemap.xml', 3], '3'],
+    [[null], 'null'],
+  ];
+  for (const [sitemapPath, entry] of cases) {
+    assert.throws(
+      () => validateConfig(mergeConfig({ ...base, sitemapPath: sitemapPath as any })),
+      { message: `sitemapPath: ${entry} must be a path on the reference host starting with "/"` },
+      JSON.stringify(sitemapPath),
+    );
+  }
+});
+
+test('validateConfig rejects more than 10 sitemaps', () => {
+  const sitemapPath = Array.from({ length: 11 }, (_, i) => `/sitemap-${i}.xml`);
+  assert.throws(
+    () => validateConfig(mergeConfig({ testUrl: 'https://a.example', referenceUrl: 'https://b.example', sitemapPath })),
+    { message: 'sitemapPath lists more than 10 sitemaps' },
+  );
+});
+
+test('validateConfig keeps the extraPaths messages', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: '/de/cart' as any })),
+    { message: 'extraPaths must be a list of paths on the reference host starting with "/"' });
+  assert.throws(() => validateConfig(mergeConfig({ ...base, extraPaths: ['/de/cart', 'de/checkout'] })),
+    { message: 'extraPaths: "de/checkout" must be a path on the reference host starting with "/"' });
+  assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, extraPaths: [] })));
+});

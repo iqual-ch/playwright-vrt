@@ -4,7 +4,7 @@ This page describes what a run does, step by step, and how a page is prepared be
 
 ## Steps
 
-1. **Collect the URLs.** The run reads the sitemap of the reference host with its hreflang alternates, or the links on its homepage when the sitemap cannot be read or is empty. The list is cached; see [Baseline and cache](baseline-and-cache.md).
+1. **Collect the URLs.** The run reads the sitemap of the reference host, or a list of sitemaps, with the hreflang alternates. When no URL can be read from any sitemap, it takes the links on the homepage of the reference host instead. The list is cached; see [Baseline and cache](baseline-and-cache.md).
 2. **Filter and select.** It applies `include` and `exclude`, puts the `extraPaths` first and fills up to `maxUrls` by `selection`, with a share per language on a site in several languages. See [URL selection](url-selection.md).
 3. **Pre-flight.** It sends one request per URL to both hosts, to warm them up, follow redirects and log status differences. See [Pre-flight](#pre-flight).
 4. **Create the baseline.** It takes a screenshot of every URL on the reference host. The baseline is cached; see [Baseline and cache](baseline-and-cache.md). A URL whose reference screenshot fails (a timeout, an unstable page, a Cloudflare challenge or a missing extra path found by pre-flight) is listed with the reason and fails in the test phase as "no baseline"; see [Comparison](#comparison).

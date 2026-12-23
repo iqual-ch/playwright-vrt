@@ -245,6 +245,31 @@ test('selectionLines put the language table, main language first, before the sec
   ]);
 });
 
+test('selectionLines put each sitemap that was not read above the folded block', () => {
+  const notRead = ['https://a.example/it/sitemap.xml: HTTP 404', 'https://a.example/sitemap.xml: 2 more sitemaps not read (3 sitemaps failed)'];
+  assert.deepEqual(selectionLines({ ...SELECTION, notRead }).slice(0, 8), [
+    '', '### URL selection', '',
+    '⚠️ Sitemap incomplete: `https://a.example/it/sitemap.xml: HTTP 404`',
+    '',
+    '⚠️ Sitemap incomplete: `https://a.example/sitemap.xml: 2 more sitemaps not read (3 sitemaps failed)`',
+    '',
+    '<details>',
+  ]);
+  assert.deepEqual(selectionLines({ ...SELECTION, notRead }).slice(7), selectionLines(SELECTION).slice(3));
+  assert.equal(selectionLines({ ...SELECTION, notRead: ['https://a.example/a`b.xml: HTTP 404'] })[3],
+    '⚠️ Sitemap incomplete: `` https://a.example/a`b.xml: HTTP 404 ``');
+});
+
+test('selectionLines name at most 5 sitemaps that were not read', () => {
+  const notRead = Array.from({ length: 7 }, (_, i) => `https://a.example/${i}.xml: HTTP 404`);
+  const lines = selectionLines({ ...SELECTION, notRead });
+  assert.deepEqual(lines.slice(3, lines.indexOf('<details>')), [
+    ...notRead.slice(0, 5).flatMap(text => [`⚠️ Sitemap incomplete: \`${text}\``, '']),
+    '⚠️ Sitemap incomplete: 2 more, listed in `notRead` of `summary.json`',
+    '',
+  ]);
+});
+
 test('languagesLine names the main language first', () => {
   assert.equal(
     languagesLine([{ language: 'de', total: 60, picked: 22 }, { language: 'fr', total: 45, picked: 3 }]),
