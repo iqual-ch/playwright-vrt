@@ -17,6 +17,7 @@ export const FIXTURE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)
  * @param {string[]} [options.challenge]             paths answered with a 403 Cloudflare challenge page
  * @param {Record<string, string>} [options.overrides] path -> fixture file served instead of pages[path]
  * @param {Record<string, number>} [options.delays]  path -> milliseconds before the response
+ * @param {Record<string, [string, string][]>} [options.alternates] sitemap path -> [hreflang, path or absolute URL] of its hreflang alternates
  * @param {string} [options.fixtureDir]
  */
 export async function startSite(options) {
@@ -29,6 +30,7 @@ export async function startSite(options) {
     overrides = {},
     vars = {},
     delays = {},
+    alternates = {},
     fixtureDir = FIXTURE_DIR,
   } = options;
 
@@ -60,10 +62,14 @@ export async function startSite(options) {
     }
 
     if (pathname === '/sitemap.xml') {
+      const xhtml = Object.keys(alternates).length > 0 ? ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' : '';
+      const links = (p) => (alternates[p] || [])
+        .map(([hreflang, href]) => `<xhtml:link rel="alternate" hreflang="${hreflang}" href="${href.startsWith('/') ? origin + href : href}"/>`)
+        .join('');
       const body = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-        ...sitemap.map((p) => `  <url><loc>${origin}${p}</loc></url>`),
+        `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"${xhtml}>`,
+        ...sitemap.map((p) => `  <url><loc>${origin}${p}</loc>${links(p)}</url>`),
         '</urlset>',
         '',
       ].join('\n');

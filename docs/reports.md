@@ -55,15 +55,22 @@ Sections 3 to 6 appear only when they have entries.
 
 This is the sentence for the [example](url-selection.md#example); the homepage and language roots count as the section `/`.
 
+On a site in [several languages](url-selection.md#languages) a table with the URLs and picks per language, main language first, comes before the section table. The sentence then counts the hreflang alternates as sitemap URLs. The console prints the same numbers in one line:
+
+```text
+  Languages: de 22 of 60 (main), fr 3 of 45
+```
+
 `summary.json` has the same data under `selection`, and `playwright-snapshots/selection.json` keeps it for cached runs:
 
 | Field | Meaning |
 |---|---|
 | `strategy` | The `selection` used. |
 | `source` | `sitemap`, or `crawl` when the crawler fallback was used. |
-| `total` | URLs in the source, before `include`/`exclude` and before duplicates are removed. |
-| `filtered` | Distinct URLs the selection picked from: the filtered source URLs plus the extra paths not among them. |
-| `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`. |
+| `total` | URLs in the source, before `include`/`exclude` and before duplicates are removed. On a site in several languages also the distinct alternates on the reference host that are not a sitemap URL. |
+| `filtered` | Distinct URLs the selection picked from: the filtered source URLs, on a site in several languages with the alternates, plus the extra paths not among them. |
+| `sections` | `section`, `total` and `picked` per group; the extra paths are the group `(extra paths)`. On a site in several languages the groups of all languages with the same name are added up. |
+| `languages` | `language`, `total` and `picked` per language: the main language first, then the largest first. URLs without a language belong to the main language; when that is the URLs without a prefix, it is shown as `(no prefix)`. Only on a site in several languages. |
 
 ## Pre-flight notes and plan.json
 

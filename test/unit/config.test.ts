@@ -125,3 +125,45 @@ test('validateConfig warns once about unknown top-level keys and does not throw'
   assert.equal(warn.mock.callCount(), 1);
   assert.equal(warn.mock.calls[0].arguments[0], '⚠️ Unknown config key(s) ignored: selectoin, extraPath');
 });
+
+test('languages defaults to "weighted" and mainLanguage is unset', () => {
+  const merged = mergeConfig({});
+  assert.equal(merged.languages, 'weighted');
+  assert.equal('mainLanguage' in merged, false);
+});
+
+test('validateConfig accepts the languages modes and language codes', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const languages of ['weighted', 'off'] as const) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, languages })));
+  }
+  for (const mainLanguage of ['de', 'FR', 'fr-CH', 'rm', 'gsw', 'zh-Hant-TW', 'es-419']) {
+    assert.doesNotThrow(() => validateConfig(mergeConfig({ ...base, mainLanguage })), mainLanguage);
+  }
+});
+
+test('validateConfig rejects an unknown languages mode', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const languages of ['main', 'on', '', true, null]) {
+    assert.throws(() => validateConfig(mergeConfig({ ...base, languages: languages as any })), { message: 'languages must be one of: weighted, off' });
+  }
+});
+
+test('validateConfig rejects a mainLanguage that is not a language code', () => {
+  const base = { testUrl: 'https://a.example', referenceUrl: 'https://b.example' };
+  for (const mainLanguage of ['', 'd', 'deutsch', '/de', 'de_CH', 'de-', 'x-default', 42, ['de']]) {
+    assert.throws(
+      () => validateConfig(mergeConfig({ ...base, mainLanguage: mainLanguage as any })),
+      { message: 'mainLanguage must be a language code such as "de" or "fr-CH"' },
+      JSON.stringify(mainLanguage),
+    );
+  }
+});
+
+test('the unknown-key warning does not name languages or mainLanguage', (t) => {
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  const config = mergeConfig({ testUrl: 'https://a.example', referenceUrl: 'https://b.example', languages: 'off', mainLanguage: 'de' });
+  assert.deepEqual(unknownConfigKeys(config), []);
+  validateConfig(config);
+  assert.equal(warn.mock.callCount(), 0);
+});
