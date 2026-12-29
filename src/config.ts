@@ -182,6 +182,8 @@ export const DEFAULT_HIDE: string[] = [
   // CookieYes
   '.cky-consent-container',
   '.cky-overlay',
+  // Built-in banner of iqual CMS (the consent placeholders are page content and stay)
+  '[data-icms-consent]',
   // Chat widgets
   '#superchat-widget',
   '[id^="superchat"]',
