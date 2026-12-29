@@ -2,6 +2,10 @@
 
 This page lists, newest first, the changes of each release that alter behaviour or need action. The full list of changes is in the [GitHub releases](https://github.com/iqual-ch/playwright-vrt/releases).
 
+## Unreleased
+
+The built-in cookie banner of iqual CMS (`[data-icms-consent]`) is hidden by default. Placeholders of embeds that wait for consent stay visible, because they are page content.
+
 ## 0.8.1
 
 A run in which Playwright ends without results now stops with exit code 2. Before, when the Playwright process of the test phase was killed, the run could report "All visual tests passed" although nothing was compared. A run also stops with exit code 2 when Playwright fails outside a test although every test passed, or when it runs no test, for example because of a mistyped `--project`. See [Exit codes](cli.md#exit-codes).
